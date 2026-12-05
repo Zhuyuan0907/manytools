@@ -14,6 +14,7 @@
   const TOOLS = [
     ['video', '影片碼率壓縮', '/video', '../videotools/index.html', 'daily'],
     ['cut', '影片剪輯', '/cut', '../cuttools/index.html', 'daily'],
+    ['maimai', 'maimai 剪輯', '/maimai', '../maimaitools/index.html', 'daily'],
     ['convert', '影片轉檔', '/convert', '../convtools/index.html', 'daily'],
     ['pdf', 'PDF 壓縮・拆分', '/pdf', '../pdftools/local/index.html', 'daily'],
     ['watermark', 'PDF 浮水印', '/watermark', '../watermarktools/index.html', 'daily'],

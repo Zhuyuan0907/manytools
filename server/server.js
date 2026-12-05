@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ZhuyuanTools static server + the public counters. No dependencies: `node server/server.js`.
    Clean URLs, each tool still in its own folder:
-     /       → home/ (its 拍攝 side at /photo)            /video → videotools/            /pdf → pdftools/local/     /avatar → avatartools/     /image → imagetools/     /crop → croptools/     /watermark → watermarktools/     /exif → exiftools/     /rename → renametools/     /pick → picktools/     /cut → cuttools/     /convert → convtools/     /format → formattools/     /fonts → fonts/     /shared → shared/
+     /       → home/ (its 拍攝 side at /photo)            /video → videotools/            /pdf → pdftools/local/     /avatar → avatartools/     /image → imagetools/     /crop → croptools/     /watermark → watermarktools/     /exif → exiftools/     /rename → renametools/     /pick → picktools/     /cut → cuttools/     /maimai → maimaitools/     /convert → convtools/     /format → formattools/     /fonts → fonts/     /shared → shared/
    A tool's page is served at /video (no trailing slash) with <base href="/video/"> injected, so its relative
    asset paths keep working both here and when the folder is opened straight from disk.
    Counters keep only totals (files, seconds/pages, bytes saved) per tool — never file content:
@@ -19,6 +19,7 @@
      POST /rename/api/stats/processed ← { files }   (files renamed)
      POST /pick/api/stats/processed   ← { files }   (picked photos saved)
      POST /cut/api/stats/processed    ← { files, seconds }   (films saved from the editor)
+     POST /maimai/api/stats/processed ← { files, seconds }   (songs cut from maimai recordings)
      POST /convert/api/stats/processed ← { files, seconds }   (videos converted)
      POST /format/api/stats/processed ← { files }   (pictures converted)
    The photo tool's Flickr links are asked from here (server/flickr.js), so the API key stays on this machine:
@@ -54,6 +55,7 @@ const MOUNTS = [
   { route: '/rename', dir: path.join(ROOT, 'renametools'), tool: 'rename' },
   { route: '/pick', dir: path.join(ROOT, 'picktools'), tool: 'pick' },
   { route: '/cut', dir: path.join(ROOT, 'cuttools'), tool: 'cut' },
+  { route: '/maimai', dir: path.join(ROOT, 'maimaitools'), tool: 'maimai' },
   { route: '/convert/lib', dir: path.join(ROOT, 'convtools', 'lib'), immutable: true },
   { route: '/convert', dir: path.join(ROOT, 'convtools'), tool: 'convert' },
   { route: '/format', dir: path.join(ROOT, 'formattools'), tool: 'format' },
@@ -75,6 +77,7 @@ const LEGACY = [
   [/^\/renametools(\/(index\.html)?)?$/, '/rename'],
   [/^\/picktools(\/(index\.html)?)?$/, '/pick'],
   [/^\/cuttools(\/(index\.html)?)?$/, '/cut'],
+  [/^\/maimaitools(\/(index\.html)?)?$/, '/maimai'],
   [/^\/convtools(\/(index\.html)?)?$/, '/convert'],
   [/^\/formattools(\/(index\.html)?)?$/, '/format'],
   [/^\/pick\/second(\.html|\/)$/, '/pick/second'],
@@ -82,7 +85,7 @@ const LEGACY = [
   [/^\/photo\/$/, '/photo'],
 ];
 
-const FIELDS = { video: ['files', 'seconds', 'savedBytes'], pdf: ['files', 'pages', 'savedBytes'], avatar: ['files'], image: ['files', 'savedBytes'], crop: ['files'], watermark: ['files'], exif: ['files'], rename: ['files'], pick: ['files'], cut: ['files', 'seconds'], convert: ['files', 'seconds'], format: ['files'] };
+const FIELDS = { video: ['files', 'seconds', 'savedBytes'], pdf: ['files', 'pages', 'savedBytes'], avatar: ['files'], image: ['files', 'savedBytes'], crop: ['files'], watermark: ['files'], exif: ['files'], rename: ['files'], pick: ['files'], cut: ['files', 'seconds'], maimai: ['files', 'seconds'], convert: ['files', 'seconds'], format: ['files'] };
 // Upper bounds for one report, so a single bad request can't inflate the counters much. A rename is one report for
 // a whole folder, a pick the whole batch saved.
 const LIMITS = { files: 50, seconds: 6 * 3600 * 50, pages: 5000, savedBytes: 200e9 };
@@ -94,7 +97,7 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.heic': 'image/heic', '.heif': 'image/heif', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.ico': 'image/x-icon',
 };
 
-let stats = { video: {}, pdf: {}, avatar: {}, image: {}, crop: {}, watermark: {}, exif: {}, rename: {}, pick: {}, cut: {}, convert: {}, format: {} };
+let stats = { video: {}, pdf: {}, avatar: {}, image: {}, crop: {}, watermark: {}, exif: {}, rename: {}, pick: {}, cut: {}, maimai: {}, convert: {}, format: {} };
 try { stats = { ...stats, ...JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')) }; } catch {}
 for (const [k, fields] of Object.entries(FIELDS)) for (const f of fields) stats[k][f] = +stats[k][f] || 0;
 

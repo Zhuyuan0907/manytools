@@ -164,7 +164,7 @@
             if (n) countUp(node, n);
           }
         };
-        set('video.files', f('video') + f('cut') + f('convert'));   // compressed + cut + converted
+        set('video.files', f('video') + f('cut') + f('convert') + f('maimai'));   // compressed + cut + converted + maimai songs
         set('pdf.files', f('pdf') + f('watermark'));      // compressed + watermarked
         set('avatar.files', f('avatar') + f('crop'));     // looked up + cropped
         set('photo.files', f('image') + f('exif') + f('pick') + f('format'));   // compressed + read + picked + converted
@@ -178,9 +178,9 @@
     video: ['/video', '../videotools/index.html'], cut: ['/cut', '../cuttools/index.html'], pdf: ['/pdf', '../pdftools/local/index.html'], watermark: ['/watermark', '../watermarktools/index.html'],
     avatar: ['/avatar', '../avatartools/index.html'], crop: ['/crop', '../croptools/index.html'], image: ['/image', '../imagetools/index.html'],
     exif: ['/exif', '../exiftools/index.html'], rename: ['/rename', '../renametools/index.html'], pick: ['/pick', '../picktools/index.html'],
-    convert: ['/convert', '../convtools/index.html'], format: ['/format', '../formattools/index.html'],
+    convert: ['/convert', '../convtools/index.html'], maimai: ['/maimai', '../maimaitools/index.html'], format: ['/format', '../formattools/index.html'],
   };
-  const TOOL_NAME = { video: '影片碼率壓縮', cut: '影片剪輯', pdf: 'PDF 壓縮・拆分', watermark: 'PDF 浮水印', avatar: 'Gravatar 頭貼查詢', crop: '頭貼裁切', image: '圖片壓縮', exif: '照片參數查看', rename: '照片改名稱', pick: '照片挑選', convert: '影片轉檔', format: '圖片轉檔' };
+  const TOOL_NAME = { video: '影片碼率壓縮', cut: '影片剪輯', pdf: 'PDF 壓縮・拆分', watermark: 'PDF 浮水印', avatar: 'Gravatar 頭貼查詢', crop: '頭貼裁切', image: '圖片壓縮', exif: '照片參數查看', rename: '照片改名稱', pick: '照片挑選', convert: '影片轉檔', maimai: 'maimai 剪輯', format: '圖片轉檔' };
   const RAW = /\.(cr3|cr2|crw|nef|nrw|arw|srf|sr2|raf|orf|ori|rw2|rwl|dng|pef|ptx|srw|3fr|fff|iiq|erf|kdc|dcr|mef|mos|mrw|x3f|gpr)$/i;
   const kindOf = (name, type) => (/\.zip$/i.test(name) || /zip/.test(type || '') ? 'zip'
     : RAW.test(name) ? 'raw'
@@ -190,7 +190,7 @@
   // what each tool can open
   const TAKES = {
     video: ['video'], cut: ['video', 'image'], pdf: ['pdf'], watermark: ['pdf'], avatar: [], crop: ['image'],
-    image: ['image'], exif: ['image', 'raw'], rename: ['image', 'raw', 'video', 'other'], pick: ['image', 'zip'], convert: ['video'], format: ['image'],
+    image: ['image'], exif: ['image', 'raw'], rename: ['image', 'raw', 'video', 'other'], pick: ['image', 'zip'], convert: ['video'], maimai: ['video'], format: ['image'],
   };
   const PHOTO_TOOLS = ['pick', 'rename', 'format', 'image', 'exif'];
   const HIDDEN = (n) => n.startsWith('.') || /^(__MACOSX|thumbs\.db|desktop\.ini)$/i.test(n);
@@ -255,7 +255,7 @@
     let entries;
     if ((tool === 'pick' || tool === 'rename') && handles) {
       entries = set.tops.map((t) => (t.dir ? { name: t.name, dir: t.dir } : { name: t.name, handle: t.handle }));
-    } else if (!set.folders && handles && (set.bytes > 300e6 || tool === 'video' || tool === 'cut' || tool === 'convert')) {
+    } else if (!set.folders && handles && (set.bytes > 300e6 || tool === 'video' || tool === 'cut' || tool === 'convert' || tool === 'maimai')) {
       entries = set.tops.filter((t, i) => takes.includes(set.files[i].kind)).map((t) => ({ name: t.name, handle: t.handle }));
     } else if (useful.reduce((a, f) => a + f.file.size, 0) <= COPY_LIMIT) {
       entries = useful.map((f) => ({ name: f.file.name, file: f.file, path: f.path }));
