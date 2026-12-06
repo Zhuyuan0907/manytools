@@ -8,17 +8,19 @@
   'use strict';
   // the home page's groups, by the file a visitor has; photo: also in the 拍攝 view (/photo)
   var GROUPS = [
-    { id: 'video', label: '影片' }, { id: 'pdf', label: 'PDF' }, { id: 'face', label: '頭貼' },
+    { id: 'video', label: '影片' }, { id: 'edit', label: '剪輯' }, { id: 'pdf', label: 'PDF' }, { id: 'face', label: '頭貼' },
     { id: 'image', label: '圖片', photo: true }, { id: 'shoot', label: '攝影', photo: true },
   ];
   // takes: the kinds of file a drop on its card accepts (and what keeps it lit while files are dragged over the page) ·
   // desk: not on phones (a finger on a small screen can't really use it) · count: which number on the home page it
   // adds to · added: its first day (a 「新」 badge for NEW_DAYS)
   var TOOLS = [
+    // (the one tool on this server's side: YouTube and Spotify for anyone, other sites on this network; it counts its own)
+    { id: 'download', name: '影音下載', group: 'video', path: '/download', local: '../dltools/index.html', takes: [], added: '2026-12-07' },
     { id: 'video', name: '影片碼率壓縮', group: 'video', path: '/video', local: '../videotools/index.html', takes: ['video'], count: 'video' },
     { id: 'convert', name: '影片轉檔', group: 'video', path: '/convert', local: '../convtools/index.html', takes: ['video'], count: 'video', added: '2026-11-13' },
-    { id: 'cut', name: '影片剪輯', group: 'video', path: '/cut', local: '../cuttools/index.html', takes: ['video', 'image'], count: 'video', desk: true, added: '2026-11-13' },
-    { id: 'maimai', name: 'maimai 剪輯', group: 'video', path: '/maimai', local: '../maimaitools/index.html', takes: ['video'], count: 'video', desk: true, added: '2026-12-06' },
+    { id: 'cut', name: '影片剪輯', group: 'edit', path: '/cut', local: '../cuttools/index.html', takes: ['video', 'image'], count: 'video', desk: true, added: '2026-11-13' },
+    { id: 'maimai', name: 'maimai 剪輯', group: 'edit', path: '/maimai', local: '../maimaitools/index.html', takes: ['video'], count: 'video', desk: true, added: '2026-12-06' },
     { id: 'pdf', name: 'PDF 壓縮・拆分', group: 'pdf', path: '/pdf', local: '../pdftools/local/index.html', takes: ['pdf'], count: 'pdf' },
     { id: 'watermark', name: 'PDF 浮水印', group: 'pdf', path: '/watermark', local: '../watermarktools/index.html', takes: ['pdf'], count: 'pdf' },
     { id: 'avatar', name: 'Gravatar 頭貼查詢', group: 'face', path: '/avatar', local: '../avatartools/index.html', takes: [], count: 'avatar' },

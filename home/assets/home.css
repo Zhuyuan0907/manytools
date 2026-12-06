@@ -27,6 +27,7 @@
   --amber: #c86a05; --amber-strong: #9a5104; --amber-soft: #fdf0de;
   --sky: #0b7fc2; --sky-strong: #07619a; --sky-soft: #e3f2fb;
   --rose: #d92d50; --rose-strong: #b01f3e; --rose-soft: #fde8ec;
+  --red: #d0281e; --red-strong: #a81f17; --red-soft: #fdecea;
   --seal: #e2483b;
   --sun: #ffb21e;
   --shadow: 0 1px 2px rgba(23, 32, 44, .05), 0 10px 30px rgba(23, 32, 44, .07);
@@ -110,9 +111,12 @@ html[data-phone] .on-phone { display: inline; }
 /* the desk tools (照片挑選, 影片剪輯, maimai 剪輯) aren't offered on a phone at all: their cards, choices and icons
    (html[data-phone], from ZT.PHONE — the same test in the CSS and the JS) */
 html[data-phone] .desk-tool { display: none !important; }
+/* …and a group of nothing but those (剪輯) with them */
+html[data-phone] .group:not(:has(> .tool:not(.desk-tool))) { display: none !important; }
 /* (no JS: the same test as ZT.PHONE in shared/tools.js, written out — keep the two the same) */
 @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
   html:not(.js) .desk-tool { display: none !important; }
+  html:not(.js) .group:not(:has(> .tool:not(.desk-tool))) { display: none !important; }
   html:not(.js) .tool.desk-tool + .tool::before { content: none; }
   html:not(.js) :is(.on-pc, .on-pad) { display: none; }
   html:not(.js) .on-phone { display: inline; }
@@ -182,6 +186,7 @@ html.loose .world { grid-template-rows: auto auto; align-content: center; row-ga
   background: #fff; border: 1px solid var(--line); box-shadow: var(--shadow); color: inherit; text-decoration: none; container-type: inline-size;
   transition: transform .2s, box-shadow .2s, border-color .2s, opacity .2s, filter .2s; -webkit-tap-highlight-color: transparent;
 }
+.tool.dl { --c: var(--red); --cs: var(--red-strong); --soft: var(--red-soft); }
 .tool.reel { --c: var(--indigo); --cs: var(--indigo-strong); --soft: var(--indigo-soft); }
 .tool.mai { --c: var(--rose); --cs: var(--rose-strong); --soft: var(--rose-soft); }
 .tool.conv { --c: var(--amber); --cs: var(--amber-strong); --soft: var(--amber-soft); }
@@ -209,15 +214,19 @@ html.loose .world { grid-template-rows: auto auto; align-content: center; row-ga
 }
 .go svg { width: 16px; height: 16px; }
 .tool-text { grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; padding: 26px 12px 13px 14px; min-width: 0; }
-/* the wordmark: only where it leaves the picture room (home.js: html.words) */
-.word { display: none; font-size: min(.75rem, (100cqi - 26px) / 10.7); line-height: 1.5; font-weight: 800; color: var(--ink-2); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; }
+/* the wordmark: only where it leaves the picture room (home.js: html.words); sized so the longest, ZhuyuanLoveDownload, fits */
+.word { display: none; font-size: min(.75rem, (100cqi - 26px) / 11.9); line-height: 1.5; font-weight: 800; color: var(--ink-2); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; }
 html.words .word { display: block; }
 .word i { font-style: normal; color: var(--seal); }
 .word u { text-decoration: none; color: var(--c); }
 /* the name and the line under it: as big as the card has room for, never below 16 / 14 px; where they still wrap,
    only at their spaces and <wbr>s (keep-all), never one character alone */
 .tool-name { font-size: clamp(1rem, (100cqi - 26px) / 9, 1.25rem); line-height: 1.35; }
-.tool-desc { color: var(--ink-2); font-size: clamp(.875rem, (100cqi - 26px) / 15, .9375rem); line-height: 1.45; }
+/* one short line each (a ragged two-line description per card read as clutter); the picture says the rest */
+.tool-desc { color: var(--ink-2); font-size: clamp(.875rem, (100cqi - 26px) / 15, .9375rem); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a description with a shorter one for narrow cards */
+.d-short { display: none; }
+@container (max-width: 150px) { .d-long { display: none; } .d-short { display: inline; } }
 /* 「新」 on a tool's icon for its first three weeks (home.js, from ZT.TOOLS[].added) */
 .new {
   position: absolute; top: -6px; right: -9px; min-width: 20px; height: 18px; padding: 0 4px; border-radius: 9px; background: #c8352a;
@@ -374,9 +383,10 @@ html[data-lead="compact"] .stack img { width: 34px; height: 34px; }
 /* a narrow footer: the numbers on their own line (no 「｜」 left at the end of one) */
 @container (max-width: 720px) { .nums { flex-basis: 100%; } .nums .sep { display: none; } }
 .nums .sep { font-style: normal; margin: 0 6px; color: var(--line-strong); }
-.nums .n-c:not([hidden]) ~ .n-c:not([hidden])::before { content: "・"; }
+/* a number never leaves its word (「7,371」 at a line's end, 「張照片」 on the next); a line breaks after a 「・」 */
+.nums .n-c { white-space: nowrap; }
+.nums .n-c:not([hidden]):has(~ .n-c:not([hidden]))::after { content: "・"; }
 html[data-world="photo"] .nums .n-c:not(.n-photo) { display: none; }
-html[data-world="photo"] .nums .n-photo::before { content: none !important; }
 @media (hover: none) and (pointer: coarse) { .foot-tip { display: none; } .foot { justify-content: center; text-align: center; } .foot-r { justify-content: center; } }
 .toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 96; max-width: calc(100vw - 32px); padding: 10px 18px; border-radius: 12px; background: #17202c; color: #fff; font-size: .92rem; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 
@@ -475,10 +485,9 @@ html[data-world="photo"] .nums .n-photo::before { content: none !important; }
   .opt { padding: 12px 14px 12px 48px; }
   .opt kbd { top: 50%; margin-top: -12px; }
 }
-/* 500–640 (an iPad's Split View half, one screen of a dual-screen phone): groups side by side, 影片 across */
+/* 500–640 (an iPad's Split View half, one screen of a dual-screen phone): groups side by side */
 @media (min-width: 500px) and (max-width: 640px) {
   .shelf-in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .group[data-group="video"] { grid-column: 1 / -1; }
   html[data-world="photo"] .shelf-in { grid-template-columns: minmax(0, 1fr); }
   .tool { gap: 0 10px; }
   .ico img { width: 34px; height: 34px; }

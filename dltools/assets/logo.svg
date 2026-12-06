@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ZhuyuanLoveDownload">
+  <defs>
+    <linearGradient id="zld-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ee4a3d"/>
+      <stop offset="1" stop-color="#c2231a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#zld-bg)"/>
+  <!-- a file: a film strip's edge, a play mark -->
+  <rect x="13" y="9" width="38" height="46" rx="7" fill="#fff"/>
+  <path d="M19 15v3M19 23v3M19 31v3M19 39v3M19 47v3M45 15v3M45 23v3M45 31v3M45 39v3M45 47v3" stroke="#f6c4bf" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- coming down to you -->
+  <path d="M32 17v20M24.5 30l7.5 7.5 7.5-7.5" fill="none" stroke="#d0281e" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M25 46h14" stroke="#d0281e" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- the heart -->
+  <path transform="translate(40.5 3.5) scale(.62)" d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" fill="#ff5a4e" stroke="#fff" stroke-width="2.4"/>
+</svg>

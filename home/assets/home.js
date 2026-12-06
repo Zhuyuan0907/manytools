@@ -345,7 +345,7 @@
     let entries;
     if ((id === 'pick' || id === 'rename') && handles) {
       entries = set.tops.map((t) => (t.dir ? { name: t.name, dir: t.dir } : { name: t.name, handle: t.handle }));
-    } else if (!set.folders && handles && (set.bytes > 300e6 || tool(id).group === 'video')) {
+    } else if (!set.folders && handles && (set.bytes > 300e6 || takes.includes('video'))) {
       entries = set.tops.filter((t, i) => takes.includes(set.files[i].kind)).map((t) => ({ name: t.name, handle: t.handle }));
     } else if (useful.reduce((a, f) => a + f.file.size, 0) <= COPY_LIMIT) {
       entries = useful.map((f) => ({ name: f.file.name, file: f.file, path: f.path }));

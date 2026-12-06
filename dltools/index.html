@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>ZhuyuanLoveDownload・影音下載</title>
+<meta name="description" content="ZhuyuanLoveDownload：貼上 YouTube 或 Spotify 的網址，下載影片或音樂。畫質最高到 4K、HDR，音樂保留原始音軌不重新壓縮。檔案在伺服器上放一小時就刪掉。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ZhuyuanTools">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:title" content="ZhuyuanLoveDownload・影音下載">
+<meta property="og:description" content="貼上 YouTube 或 Spotify 的網址，下載影片或音樂：最高 4K、HDR，音樂保留原始音軌。">
+<meta property="og:url" content="https://tools.zhuyuan.tw/download">
+<meta property="og:image" content="https://tools.zhuyuan.tw/download/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/fonts/noto-sans-tc.css">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <a class="brand" id="brand" href="../home/index.html" title="回到 ZhuyuanTools 首頁">
+      <img class="logo" src="assets/logo.svg" alt="" width="44" height="44">
+      <span class="brand-text">
+        <span class="wordmark">Zhuyuan<span class="w-love">Love</span><span class="w-tool">Download</span></span>
+        <span class="tagline">影音下載工具</span>
+      </span>
+    </a>
+    <p class="privacy">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+      <span class="privacy-long">由這個網站的伺服器下載，檔案一小時後自動刪除。</span><span class="privacy-short">一小時後刪除</span>
+    </p>
+  </header>
+
+  <nav class="stepper" aria-label="步驟">
+    <p class="m-step" id="mStep" aria-hidden="true"></p>
+    <ol>
+      <li><button type="button" data-goto="1"><span class="dot">1</span><span class="lbl">貼上網址</span></button></li>
+      <li><button type="button" data-goto="2"><span class="dot">2</span><span class="lbl">選格式</span></button></li>
+      <li><button type="button" data-goto="3"><span class="dot">3</span><span class="lbl">下載</span></button></li>
+    </ol>
+  </nav>
+
+  <main>
+    <p class="banner" id="banner" hidden></p>
+
+    <!-- ============ STEP 1 ============ -->
+    <section class="panel" id="step1" aria-labelledby="h1t">
+      <div class="hero" id="hero">
+        <div class="hero-text">
+          <h2 class="hero-title" id="h1t">貼上網址，<span><em>影片、音樂</em>都抓得下來</span></h2>
+          <p class="hero-count" id="heroCount">畫質最高 4K・HDR，音樂保留原始音軌</p>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <svg viewBox="0 0 300 160" width="300" height="160">
+            <g class="ha-big">
+              <rect x="6" y="14" width="126" height="94" rx="12" class="ha-page"/>
+              <path d="M6 36h126" class="ha-bar"/>
+              <circle cx="20" cy="25" r="3.5" class="ha-dot"/><circle cx="31" cy="25" r="3.5" class="ha-dot"/><circle cx="42" cy="25" r="3.5" class="ha-dot"/>
+              <rect x="44" y="52" width="50" height="38" rx="11" class="ha-yt"/>
+              <path d="M63 62v18l15-9z" class="ha-play"/>
+              <rect x="25" y="120" width="88" height="30" rx="8" class="ha-chip-bad"/>
+              <text x="69" y="140" class="ha-chip-text">網址</text>
+            </g>
+            <g class="ha-arrow"><path d="M144 62h36"/><path d="M172 52l10 10-10 10"/></g>
+            <g class="ha-small">
+              <rect x="198" y="22" width="92" height="86" rx="10" class="ha-page"/>
+              <path d="M244 40v32M231 60l13 13 13-13" class="ha-down"/>
+              <path d="M222 84v6a5 5 0 0 0 5 5h34a5 5 0 0 0 5-5v-6" class="ha-down"/>
+              <rect x="206" y="120" width="76" height="26" rx="7" class="ha-chip-ok"/>
+              <text x="244" y="138" class="ha-chip-text">4K MP4</text>
+              <circle cx="286" cy="24" r="14" class="ha-check-bg"/>
+              <path d="M279.5 24.5l4.5 4.5 8-9" class="ha-check"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+      <div class="panel-body step1-body">
+        <form class="paste" id="pasteForm" autocomplete="off" novalidate>
+          <label class="vh" for="url">影片或音樂的網址</label>
+          <span class="paste-box">
+            <svg class="paste-ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+            <input type="url" id="url" inputmode="url" enterkeyhint="go" spellcheck="false" autocapitalize="off" placeholder="https://youtu.be/… 或 Spotify 的分享連結">
+            <button type="button" class="btn small" id="pasteBtn">貼上</button>
+            <button type="button" class="icon-btn sm" id="clearBtn" aria-label="清除網址" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </span>
+          <p class="paste-err" id="urlErr" role="alert" hidden></p>
+          <p class="sites" id="sites">
+            <span class="site yt">YouTube</span><span class="site ytm">YouTube Music</span><span class="site sp">Spotify</span><span class="site lan" hidden>其他網站</span><span class="site lan" hidden>m3u8 串流</span>
+            <span class="sites-note" id="sitesNote">其他網站只在內網能用</span>
+          </p>
+        </form>
+        <div class="found" id="found" hidden>
+          <p class="found-head"><b id="foundTitle">這一頁找到的影片</b><span id="foundNote">選一個再按下一步</span></p>
+          <ol class="found-list" id="foundList" aria-label="找到的影片"></ol>
+        </div>
+        <ol class="how" id="how" aria-label="怎麼用">
+          <li><span class="how-no">1</span><b>貼上網址</b><span>影片、清單或 Spotify 歌單</span></li>
+          <li><span class="how-no">2</span><b>選格式</b><span>4K、HDR，或只要聲音</span></li>
+          <li><span class="how-no">3</span><b>下載</b><span>封面和歌名都寫進檔案</span></li>
+        </ol>
+        <p class="bm" id="bm" hidden>
+          <span>別的網站：把</span><a class="bm-link" id="bmLink" href="#" title="拖到書籤列">抓這頁的影片</a><span>拖到書籤列，在影片的頁面按一下，就會把找到的影片帶來這裡。</span>
+        </p>
+      </div>
+      <div class="panel-foot">
+        <span class="foot-note" id="note1">YouTube 影片、播放清單、YouTube Music 和 Spotify 的歌</span>
+        <button type="submit" form="pasteForm" class="btn primary" id="next1" disabled>下一步：選格式 →</button>
+      </div>
+    </section>
+
+    <!-- ============ STEP 2 ============ -->
+    <section class="panel fill" id="step2" aria-labelledby="h2t" hidden>
+      <div class="panel-head">
+        <span class="step-no" aria-hidden="true">2</span>
+        <div class="head-text">
+          <h2 id="h2t">要下載成什麼？</h2>
+          <p id="h2p">畫質和格式</p>
+        </div>
+      </div>
+      <div class="panel-body step2-body">
+        <div class="what" id="what"></div>
+        <div class="settings">
+          <div class="set" id="modeSet">
+            <span class="set-label" id="lblMode">要什麼</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lblMode">
+              <label><input type="radio" name="mode" value="video" checked><span>影片</span></label>
+              <label><input type="radio" name="mode" value="audio"><span>只要聲音</span></label>
+            </div>
+          </div>
+          <div class="set" id="qSet">
+            <label class="set-label" for="q">畫質</label>
+            <select class="select" id="q"></select>
+          </div>
+          <div class="set" id="hdrSet" hidden>
+            <span class="set-label" id="lblHdr">HDR</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lblHdr">
+              <label><input type="radio" name="hdr" value="1" checked><span>保留 HDR</span></label>
+              <label><input type="radio" name="hdr" value="0"><span>一般（SDR）</span></label>
+            </div>
+            <p class="help" id="hdrHelp">HDR 在支援的螢幕上更亮、顏色更多；舊螢幕看起來可能偏灰</p>
+          </div>
+          <div class="set" id="compatSet">
+            <span class="set-label" id="lblCompat">播放</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lblCompat">
+              <label><input type="radio" name="compat" value="best" checked><span>最高畫質</span></label>
+              <label><input type="radio" name="compat" value="apple"><span>Apple 能直接播</span></label>
+            </div>
+            <p class="help" id="compatHelp"></p>
+          </div>
+          <div class="set" id="afmtSet" hidden>
+            <span class="set-label" id="lblAfmt">格式</span>
+            <div class="seg" role="radiogroup" aria-labelledby="lblAfmt">
+              <label><input type="radio" name="afmt" value="best" checked><span>原始音質</span></label>
+              <label><input type="radio" name="afmt" value="m4a"><span>M4A</span></label>
+              <label><input type="radio" name="afmt" value="mp3"><span>MP3</span></label>
+            </div>
+            <p class="help" id="afmtHelp"></p>
+          </div>
+          <div class="set" id="planSet">
+            <span class="set-label">接下來會</span>
+            <ul class="plan" id="plan"></ul>
+          </div>
+        </div>
+      </div>
+      <div class="panel-foot">
+        <button type="button" class="btn back" data-goto="1" aria-label="上一步"><span aria-hidden="true">←</span><span class="lbl">上一步</span></button>
+        <span class="foot-note" id="note2"></span>
+        <button type="button" class="btn primary" id="next2">開始下載 →</button>
+      </div>
+    </section>
+
+    <!-- ============ STEP 3 ============ -->
+    <section class="panel" id="step3" aria-labelledby="h3t" hidden>
+      <div class="panel-head">
+        <span class="step-no" aria-hidden="true">3</span>
+        <div class="head-text">
+          <h2 id="h3t">下載</h2>
+          <p id="h3p">伺服器下載好，就會存到你的裝置</p>
+        </div>
+      </div>
+      <div class="panel-body step3-body">
+        <p class="sum" id="sum" aria-live="polite"></p>
+        <ol class="list" id="results" aria-label="下載的檔案"></ol>
+        <button type="button" class="btn small restart" id="restart"><span aria-hidden="true">↺</span> 換一個網址</button>
+      </div>
+      <div class="panel-foot">
+        <button type="button" class="btn back" data-goto="2" aria-label="回去修改設定"><span aria-hidden="true">←</span><span class="lbl">回去修改設定</span></button>
+        <span class="foot-note" id="note3"></span>
+        <a class="btn primary" id="saveAll" hidden>全部下載（ZIP）</a>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="assets/app.js"></script>
+<script src="/shared/mobile-nav.js"></script>
+<script src="/shared/tools.js"></script>
+<script src="/shared/tools-nav.js" data-tool="download"></script>
+</body>
+</html>
