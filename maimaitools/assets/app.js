@@ -83,7 +83,7 @@
   //      (what detect found), err, th (its thumbnails), url (for the monitor), worker }
   // song: { id, rec, start, end, ev (detect's events), sure, flags, on (to export), name, lock: { s, e } (moved by
   //      hand: rules leave it be) }
-  const S = { step: 1, recs: [], songs: [], cur: null, sel: null, running: false, hasRun: false, stop: false, auto: true, rule: loadRule(), queue: [], t0: 0, dir: null };
+  const S = { step: 1, recs: [], songs: [], cur: null, sel: null, running: false, hasRun: false, stop: false, auto: true, rule: loadRule(), hdr: loadHdr(), queue: [], t0: 0, dir: null };
   let nextId = 1;
   const songsOf = (rec) => S.songs.filter((s) => s.rec === rec).sort((a, b) => a.start - b.start);
   const chosen = () => S.recs.flatMap((r) => songsOf(r).filter((s) => s.on));
@@ -91,10 +91,13 @@
   const numberOf = (song) => songsOf(song.rec).indexOf(song) + 1;
   const titleOf = (song) => song.name.trim() || `第 ${numberOf(song)} 首`;
   const fadeLen = () => +($('input[name=fade]:checked') || { value: 0.5 }).value;
+  const isHdr = (song) => !!(song.rec.info && song.rec.info.video && song.rec.info.video.hdr);
 
   // the rule learned from the handles, kept in this browser for the next recording
   function loadRule() { try { const r = JSON.parse(localStorage.getItem('zt-maimai-rule') || 'null'); return r && typeof r === 'object' ? { s: r.s || null, e: r.e || null } : { s: null, e: null }; } catch { return { s: null, e: null }; } }
   function saveRule() { try { localStorage.setItem('zt-maimai-rule', JSON.stringify(S.rule)); } catch {} }
+  // an HDR recording faded: 'keep' (only the sound fades, the picture copied) or 'sdr' (the picture too, made SDR)
+  function loadHdr() { try { return localStorage.getItem('zt-maimai-hdr') === 'keep' ? 'keep' : 'sdr'; } catch { return 'sdr'; } }
 
   // ---------- steps ----------
   const STEP_NAMES = ['放入毛片', '檢查每首歌', '匯出'];
@@ -785,9 +788,14 @@
   });
   $('#next2').addEventListener('click', () => goto(3));
   for (const n of $$('input[name=fade], input[name=res]')) n.addEventListener('change', () => { renderStep3(); });
+  for (const n of $$('input[name=hdr]')) n.addEventListener('change', () => {
+    S.hdr = n.value;
+    try { localStorage.setItem('zt-maimai-hdr', S.hdr); } catch {}
+    renderStep3();
+  });
 
   // ---------- step 3: export ----------
-  function settings() { return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value }; }
+  function settings() { return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep' }; }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
   // file names: the typed name, else the recording's name and the song's number; no two the same in one export
   function namesFor(list) {
@@ -804,17 +812,31 @@
     if (S.step !== 3) return;
     const st = settings(), list = S.running || S.hasRun ? S.queue.map((j) => j.song) : chosen();
     $('#step3').classList.toggle('running', S.running);
-    const copy = st.fade === 0;
+    // HDR: a page can pass an HDR frame on but not change it (drawn, to be faded, it becomes SDR), so an HDR song
+    // fades its picture as SDR, or stays HDR with its picture copied and only its sound faded
+    const fade = st.fade > 0, nHdr = list.filter(isHdr).length, keep = fade && st.keepHdr && nHdr > 0;
+    const copy = !fade || (keep && nHdr === list.length); // every picture copied
     for (const i of $$('input[name=res]')) i.disabled = copy || S.running;
     for (const i of $$('input[name=fade]')) i.disabled = S.running;
-    const hdr = list.some((s) => s.rec.info && s.rec.info.video && s.rec.info.video.hdr);
+    // whether these songs are HDR (the recordings: one, or more); without a fade they stay so, whatever was chosen
+    const many = new Set(list.map((s) => s.rec)).size > 1;
+    $('#hdrTag').hidden = !nHdr;
+    setText($('#hdrTag'), nHdr === list.length ? (many ? '都是 HDR' : '這支是 HDR') : `${nHdr} 首是 HDR`);
+    $('#hdrSeg').hidden = !nHdr;
+    for (const i of $$('input[name=hdr]')) { i.checked = i.value === (fade ? S.hdr : 'keep'); i.disabled = !fade || S.running; }
+    $('#hdrNone').hidden = !!nHdr;
+    setText($('#hdrNone'), many ? '都不是 HDR' : '這支不是 HDR');
     const big = list.some((s) => s.rec.info && s.rec.info.video && Math.min(s.rec.info.video.width, s.rec.info.video.height) > (st.maxShort || 1e9));
     const line = (cls, ...words) => el('li', { class: cls }, el('span', {}, ...words));
     const lines = [line(null, el('b', { text: `${list.length} 首` }), '，每首一個 MP4')];
-    if (copy) lines.push(line(null, '不重新壓縮：', el('b', { text: '原畫質、幾秒就好' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
-    else {
+    if (!fade) lines.push(line(null, '不重新壓縮：', el('b', { text: nHdr ? '原畫質、保留 HDR、幾秒就好' : '原畫質、幾秒就好' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
+    else if (copy) {
+      lines.push(line(null, `只淡入淡出聲音（${st.fade} 秒），畫面不重新壓縮：`, el('b', { text: '保留 HDR、幾秒就好' })));
+      lines.push(line(null, '開頭會從最近的關鍵影格開始（早一點點）'));
+    } else {
       lines.push(line(null, `前後 ${st.fade} 秒淡入淡出，`, el('b', { text: big ? `縮成 ${st.maxShort}p` : '維持原解析度' }), '重新壓縮（H.264）'));
-      if (hdr) lines.push(line('warn', 'HDR 影片會轉成一般畫質，顏色可能和手機上的不同；選「不要」淡入淡出可以保留 HDR'));
+      if (keep) lines.push(line(null, `HDR 的 ${nHdr} 首只淡聲音，畫面`, el('b', { text: '保留 HDR' })));
+      else if (nHdr) lines.push(line('warn', 'HDR 會轉成 SDR（瀏覽器還不能修改 HDR 畫面），顏色可能和手機上不同'));
     }
     lines.push(line(null, canPickFolder && list.length > 1 ? '選一個資料夾，直接存進去' : canPickFile && list.length === 1 ? '選擇存放的位置，直接存進去' : '做好一首就下載一首'));
     $('#plan').replaceChildren(...lines);
@@ -853,7 +875,7 @@
       drawThumb(cv, s.rec, listThumb(s));
       const main = el('div', { class: 'out-main' },
         el('div', { class: 'out-title' }, el('b', { class: 'out-name', text: names[k], title: names[k] }), el('span', { class: 'out-meta', text: `${fmtDur(s.end - s.start)}・${fmtDur(s.start)} → ${fmtDur(s.end)}` })));
-      if (j && j.result) main.append(el('div', { class: 'out-size' }, el('b', { text: fmtBytes(j.result.size) }), el('span', { class: 'saved', text: settingsOf(j).fade ? `花了 ${fmtDur(j.result.took)}` : '沒有重新壓縮' })));
+      if (j && j.result) main.append(el('div', { class: 'out-size' }, el('b', { text: fmtBytes(j.result.size) }), el('span', { class: 'saved', text: (j.result.copied ? '沒有重新壓縮' : `花了 ${fmtDur(j.result.took)}`) + (j.result.hdr ? '・保留 HDR' : isHdr(s) ? '・轉成 SDR' : '') })));
       else if (run === 'fail') main.append(el('span', { class: 'out-msg bad', text: j.err, title: j.err }));
       else if (run === 'running') main.append(el('div', { class: 'progress' }, el('span', { style: `width:${(j.p * 100).toFixed(1)}%` })), el('span', { class: 'status', text: statusText(j) }));
       else if (j) main.append(el('span', { class: 'status', text: statusText(j) }));
@@ -863,7 +885,6 @@
       return el('li', { class: `out ${cls}`, 'data-sid': s.id }, status, cv, main, act);
     }));
   }
-  const settingsOf = (j) => j.settings || settings();
   function overall() {
     const q = S.queue, total = q.reduce((a, j) => a + j.dur, 0) || 1;
     const doneDur = q.reduce((a, j) => a + (['done', 'fail', 'stopped'].includes(j.run) ? j.dur : j.run === 'running' ? j.dur * j.p : 0), 0);
@@ -924,7 +945,7 @@
       catch (e) { if (e && e.name === 'AbortError') { toast('沒有選擇存放的資料夾，已取消'); return; } dir = null; }
     }
     for (const j of S.queue) if (j.result && j.result.url) URL.revokeObjectURL(j.result.url);
-    S.queue = list.map((song, k) => ({ id: k + 1, song, name: names[k], run: 'wait', p: 0, dur: song.end - song.start, err: '', result: null, settings: st, handle: null, t0: 0 }));
+    S.queue = list.map((song, k) => ({ id: k + 1, song, name: names[k], run: 'wait', p: 0, dur: song.end - song.start, err: '', result: null, handle: null, t0: 0 }));
     Object.assign(S, { running: true, hasRun: true, stop: false, dir, t0: performance.now() });
     renderStep3();
     try {
@@ -968,7 +989,7 @@
           j.run = 'done'; j.p = 1;
           let url = null;
           if (d.file) { url = URL.createObjectURL(d.file); el('a', { href: url, download: j.name }).click(); }
-          j.result = { size: d.size || (d.file && d.file.size) || 0, seconds: d.seconds || 0, took: d.took || 0, url, entry: d.entry || null };
+          j.result = { size: d.size || (d.file && d.file.size) || 0, seconds: d.seconds || 0, took: d.took || 0, url, entry: d.entry || null, copied: !!d.copied, hdr: !!d.hdr };
           count(j.dur);
           renderStep3();
         } else if (d.type === 'error' && j) {
@@ -978,7 +999,7 @@
       };
       w.onerror = (e) => { e.preventDefault(); for (const j of jobs) if (j.run === 'wait' || j.run === 'running') { j.run = 'fail'; j.err = '匯出時出了問題：' + (e.message || ''); } end(); };
       for (const j of jobs) { j.run = 'wait'; j.t0 = performance.now(); }
-      w.postMessage({ file: rec.file, jobs: jobs.map((j) => ({ id: j.id, start: j.song.start, end: j.song.end, name: j.name, handle: j.handle || undefined })), opts: { fade: st.fade, maxShort: st.maxShort } });
+      w.postMessage({ file: rec.file, jobs: jobs.map((j) => ({ id: j.id, start: j.song.start, end: j.song.end, name: j.name, handle: j.handle || undefined })), opts: { fade: st.fade, maxShort: st.maxShort, keepHdr: st.keepHdr } });
       renderStep3();
     });
   }

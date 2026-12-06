@@ -4,17 +4,21 @@
    phone's rotation drawn into the picture, the short side made at most maxShort); the sound ramped up and down on a
    smooth curve (no click) and encoded as AAC, 48 kHz stereo (Mediabunny's WebAssembly encoder where the browser has
    none: Firefox, Chrome on Linux). Without a fade the packets are copied as they are, from the key frame at or before
-   the start: seconds per song, nothing lost, HDR and rotation kept. Reading and writing: Mediabunny, one Input for
-   every song of a file. Only the recording's date goes into the files, never the phone's location.
+   the start: seconds per song, nothing lost, HDR and rotation kept. An HDR recording's picture to stay HDR (keepHdr) is
+   copied so too, only its sound faded: a browser hands a page HDR frames it can pass on but not change — drawn, to be
+   faded, they become SDR. Reading and writing: Mediabunny, one Input for every song of a file. Only the recording's
+   date goes into the files, never the phone's location.
    Each song is written where the page says: the file it chose (Chrome, Edge), else the browser's private files
    (OPFS, folder 'maimai-out'), else memory; it never leaves the computer.
-   page → { file, jobs: [{ id, start, end, name, handle? }], opts: { fade, maxShort } } · { cancel: true }
+   page → { file, jobs: [{ id, start, end, name, handle? }], opts: { fade, maxShort, keepHdr } } · { cancel: true }
           · { clean: true } (every song in the private files) · { clean: [entry…] } (just those)
-   → page { type: 'progress', id, p } · { type: 'done', id, size, seconds, start, took, where, file?, entry? }
+   → page { type: 'progress', id, p }
+          · { type: 'done', id, size, seconds, start, took, where, copied, hdr, file?, entry? }
           · { type: 'error', id, message, canceled } · { type: 'end' } (after the last job) · { type: 'cleaned' }
    (seconds: the song's length in the file; start: where it really starts — the key frame when copied; took: seconds
-   spent; where: 'handle', 'disk' or 'memory'; file: a File when no handle was given; entry: its name in the private
-   files when it's there. Jobs skipped after a cancel get an 'error' with canceled: true.) */
+   spent; where: 'handle', 'disk' or 'memory'; copied: its picture copied; hdr: it is HDR (copied from an HDR
+   recording); file: a File when no handle was given; entry: its name in the private files when it's there. Jobs
+   skipped after a cancel get an 'error' with canceled: true.) */
 importScripts('/video/lib/mediabunny.min.js');
 (() => {
   'use strict';
@@ -67,7 +71,7 @@ importScripts('/video/lib/mediabunny.min.js');
     src = {
       key: keyOf(file), input, v, size: file.size, duration: await input.computeDuration(),
       w: await v.getDisplayWidth(), h: await v.getDisplayHeight(), canDecode: await v.canDecode().catch(() => false),
-      fps: snapFps(fr && fr.bestGuessFrameRate),
+      fps: snapFps(fr && fr.bestGuessFrameRate), hdr: await v.hasHighDynamicRange().catch(() => false),
     };
     return src;
   }
@@ -199,11 +203,11 @@ importScripts('/video/lib/mediabunny.min.js');
     return { short, outShort, bitrate: BITRATE[tier][s.fps > 31 ? 1 : 0] };
   }
   class Canceled extends Error { constructor() { super('已取消'); this.canceled = true; } }
-  async function convert(s, job, start, end, fade, maxShort, sink, halted) {
+  async function convert(s, job, start, end, fade, copy, maxShort, sink, halted) {
     const D = end - start, F = Math.min(fade, D / 2);
     const sound = await soundOf(s, fade > 0);
     let video = {}, audio = {}; // copy: the packets as they are
-    if (fade > 0) {
+    if (fade > 0 && !copy) {
       const { short, outShort, bitrate } = sizeOf(s, maxShort);
       // smaller: by the short side, Mediabunny keeps the shape (even numbers); the same size: made even if it isn't
       const size = outShort < short ? (s.w < s.h ? { width: outShort } : { height: outShort })
@@ -212,6 +216,8 @@ importScripts('/video/lib/mediabunny.min.js');
         codec: 'avc', ...size, frameRate: s.fps, keyFrameInterval: 2,
         quality: new MB.Quality({ bitrate }), process: fadeVideo(D, F),
       };
+    }
+    if (fade > 0) {
       // a sound this browser can't decode (Safari before 26) is copied as it is, without the fade
       if (sound && (await sound.canDecode().catch(() => false))) {
         audio = { numberOfChannels: 2, sampleRate: 48000, quality: new MB.Quality({ bitrate: 192e3 }),
@@ -242,30 +248,32 @@ importScripts('/video/lib/mediabunny.min.js');
     await c.execute();
     if (sink.failed) throw new Error('write failed');
   }
-  async function one(s, job, fade, maxShort, halted) {
+  async function one(s, job, fade, maxShort, keepHdr, halted) {
     const t0 = performance.now();
-    // (decoding, from 30 ms at the earliest: an iPhone's first AAC packets are stamped before 0, and WebKit's decoder,
-    // given one of those first, never answers)
-    let start = Math.max(fade > 0 ? 0.03 : 0, +job.start || 0);
+    const copy = !(fade > 0) || (keepHdr && s.hdr); // the picture's packets copied
+    let start = Math.max(0, +job.start || 0);
     const end = Math.min(s.duration, +job.end);
     if (!(end - start >= 0.1)) throw new Error('這段太短了');
-    if (fade > 0 && !s.canDecode) throw new Error(NO_DECODE);
-    if (!(fade > 0)) {
+    if (!copy && !s.canDecode) throw new Error(NO_DECODE);
+    if (copy) {
       // a copy starts on a key frame: the one at or before the start
       const ps = new MB.EncodedPacketSink(s.v);
       const k = (await ps.getKeyPacket(start, { verifyKeyPackets: true }))
         || (await ps.getFirstKeyPacket({ verifyKeyPackets: true }));
       if (k) start = Math.max(0, k.timestamp);
-      if (!(end - start >= 0.1)) throw new Error('這段太短了');
     }
+    // (decoding, from 30 ms at the earliest: an iPhone's first AAC packets are stamped before 0, and WebKit's decoder,
+    // given one of those first, never answers; a copied key frame at 0 is then written 30 ms before the start)
+    if (fade > 0) start = Math.max(0.03, start);
+    if (!(end - start >= 0.1)) throw new Error('這段太短了');
     post({ type: 'progress', id: job.id, p: 0 });
-    const run = (sink) => convert(s, job, start, end, fade, maxShort, sink, halted);
+    const run = (sink) => convert(s, job, start, end, fade, copy, maxShort, sink, halted);
     let sink = null;
     if (job.handle) sink = await toHandle(job.handle);
     else {
       const safe = String(job.name || 'song.mp4').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-120);
       // (about how big it gets: the bit rate at most, or the file's own rate when copied)
-      const bytes = 1.1 * (end - start) * (fade > 0 ? (sizeOf(s, maxShort).bitrate + 192e3) / 8 : s.size / s.duration);
+      const bytes = 1.1 * (end - start) * (copy ? s.size / s.duration : (sizeOf(s, maxShort).bitrate + 192e3) / 8);
       try { sink = await toDisk(`${Date.now().toString(36)}-${++serial}-${safe}`, bytes); } catch { sink = inMemory(); }
     }
     try {
@@ -280,7 +288,7 @@ importScripts('/video/lib/mediabunny.min.js');
       }
       const r = await sink.done();
       const out = { type: 'done', id: job.id, size: r.size, seconds: end - start, start,
-        took: (performance.now() - t0) / 1000, where: sink.where };
+        took: (performance.now() - t0) / 1000, where: sink.where, copied: copy, hdr: copy && s.hdr };
       if (sink.entry) out.entry = sink.entry;
       if (r.file) out.file = new File([r.file], job.name || 'song.mp4', { type: 'video/mp4' });
       post(out);
@@ -297,14 +305,14 @@ importScripts('/video/lib/mediabunny.min.js');
     const halted = () => n <= canceledTo;
     const o = d.opts || {};
     const fade = o.fade == null ? 0.5 : Math.max(0, +o.fade || 0);
-    const maxShort = o.maxShort == null ? 1080 : Math.max(0, +o.maxShort || 0);
+    const maxShort = o.maxShort == null ? 1080 : Math.max(0, +o.maxShort || 0), keepHdr = !!o.keepHdr;
     let s = null, bad = null;
     try { s = await open(d.file); } catch (e) { bad = e; }
     for (const job of d.jobs) {
       if (halted()) { post({ type: 'error', id: job.id, message: '已取消', canceled: true }); continue; }
       try {
         if (bad) throw bad;
-        await one(s, job, fade, maxShort, halted);
+        await one(s, job, fade, maxShort, keepHdr, halted);
       } catch (e) {
         const canceled = halted() || !!(e && e.canceled)
           || (MB.ConversionCanceledError && e instanceof MB.ConversionCanceledError);

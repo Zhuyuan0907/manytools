@@ -281,9 +281,12 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 
 /* ================= step 3: settings above the list ================= */
 .step3-body { padding-top: 2px; }
-.xset { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 10px 32px; align-items: start; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.xset { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr); gap: 10px 32px; align-items: start; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .set { display: grid; gap: 6px; min-width: 0; }
-.set-label { font-weight: 700; }
+.set-label { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+/* HDR: whether the songs are (a tag by the label), else a quiet box where the choice would be */
+.hdr-tag { padding: 0 8px; border-radius: 999px; font-size: .76rem; line-height: 1.6; font-weight: 700; color: #7a4a00; background: linear-gradient(90deg, #fff3cc, #ffe3ea); border: 1px solid #f1d185; white-space: nowrap; }
+.hdr-none { justify-self: start; padding: 9px 15px; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); white-space: nowrap; }
 .plan { list-style: none; margin: 0; padding: 10px 14px; display: grid; gap: 4px; border-radius: 12px; background: var(--surface-3); border: 1px solid var(--line); align-self: stretch; align-content: center; }
 .plan li { display: flex; gap: 8px; align-items: baseline; color: var(--ink-2); font-size: .88rem; }
 .plan li::before { content: "✓"; color: var(--accent); font-weight: 800; flex: none; }
@@ -338,7 +341,7 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 @media (max-width: 1100px) and (min-width: 641px) {
   .edit { grid-template-columns: minmax(0, 1fr) 250px; }
   .edge-hint { display: none; }
-  .xset { grid-template-columns: auto auto; }
+  .xset { grid-template-columns: auto auto auto; justify-content: start; }
   .plan { grid-column: 1 / -1; }
 }
 /* upright tablets: the songs under the two ends */
@@ -472,6 +475,8 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
   /* step 3 */
   .xset { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .seg { display: grid; grid-template-columns: repeat(3, 1fr); justify-self: stretch; }
+  .seg.two { grid-template-columns: repeat(2, 1fr); }
+  .hdr-none { justify-self: stretch; text-align: center; }
   .seg span { padding: 9px 6px; }
   .overall-row { gap: 10px; }
   .outputs { overflow: visible; gap: 8px; }

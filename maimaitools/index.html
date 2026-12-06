@@ -171,6 +171,14 @@
               <label><input type="radio" name="fade" value="0"><span>不要</span></label>
             </div>
           </div>
+          <div class="set" id="hdrSet">
+            <span class="set-label" id="lblHdr">HDR<span class="hdr-tag" id="hdrTag" hidden></span></span>
+            <div class="seg two" id="hdrSeg" role="radiogroup" aria-labelledby="lblHdr">
+              <label><input type="radio" name="hdr" value="keep"><span>保留</span></label>
+              <label><input type="radio" name="hdr" value="sdr" checked><span>轉成 SDR</span></label>
+            </div>
+            <span class="hdr-none" id="hdrNone" hidden></span>
+          </div>
           <div class="set" id="resSet">
             <span class="set-label" id="lblRes">解析度</span>
             <div class="seg" role="radiogroup" aria-labelledby="lblRes">
