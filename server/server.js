@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ZhuyuanTools static server + the public counters. No dependencies: `node server/server.js`.
    Clean URLs, each tool still in its own folder:
-     /       → home/ (its 拍攝 side at /photo)            /video → videotools/            /pdf → pdftools/local/     /avatar → avatartools/     /image → imagetools/     /crop → croptools/     /watermark → watermarktools/     /exif → exiftools/     /rename → renametools/     /pick → picktools/     /cut → cuttools/     /maimai → maimaitools/     /convert → convtools/     /format → formattools/     /fonts → fonts/     /shared → shared/
+     /       → home/ (its 拍攝 view at /photo)            /video → videotools/            /pdf → pdftools/local/     /avatar → avatartools/     /image → imagetools/     /crop → croptools/     /watermark → watermarktools/     /exif → exiftools/     /rename → renametools/     /pick → picktools/     /cut → cuttools/     /maimai → maimaitools/     /convert → convtools/     /format → formattools/     /fonts → fonts/     /shared → shared/
    A tool's page is served at /video (no trailing slash) with <base href="/video/"> injected, so its relative
    asset paths keep working both here and when the folder is opened straight from disk.
    Counters keep only totals (files, seconds/pages, bytes saved) per tool — never file content:
@@ -34,6 +34,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const flickr = require('./flickr');
+const ZT = require('../shared/tools.js');   // every tool once (the home page and the tool pages read it too)
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = +process.env.PORT || 8080;
@@ -97,9 +98,10 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.heic': 'image/heic', '.heif': 'image/heif', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.ico': 'image/x-icon',
 };
 
-let stats = { video: {}, pdf: {}, avatar: {}, image: {}, crop: {}, watermark: {}, exif: {}, rename: {}, pick: {}, cut: {}, maimai: {}, convert: {}, format: {} };
-try { stats = { ...stats, ...JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')) }; } catch {}
-for (const [k, fields] of Object.entries(FIELDS)) for (const f of fields) stats[k][f] = +stats[k][f] || 0;
+// (one entry per FIELDS tool: a new tool needs no other line here)
+let stats = {};
+try { stats = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); } catch {}
+for (const [k, fields] of Object.entries(FIELDS)) { stats[k] = stats[k] || {}; for (const f of fields) stats[k][f] = +stats[k][f] || 0; }
 
 let saveTimer = null;
 function save() {
@@ -130,7 +132,7 @@ function handleApi(req, res, url) {
       req.on('end', () => {
         let d;
         try { d = JSON.parse(body); } catch { return send(res, 400, { error: 'bad json' }); }
-        for (const f of FIELDS[tool]) {
+        for (const f of FIELDS[tool] || []) {
           const v = Math.floor(+d[f]);
           if (Number.isFinite(v) && v > 0) stats[tool][f] += Math.min(v, (TOOL_LIMITS[tool] || LIMITS)[f] || LIMITS[f]);
         }
@@ -164,14 +166,28 @@ function versioned(html, pageDir) {
   });
 }
 
-// the 拍攝 side of the home page, shared as a link: its own title, words and picture
-const PHOTO_DESC = '拍完照，剩下的交給這裡：照片挑選、改名稱、圖片壓縮、參數查看。照片只在你的電腦裡處理，不會上傳。';
+// the home page's 拍攝 view (its photo groups), shared as a link: its own title, words and picture
+const PHOTO_DESC = `拍完照，剩下的交給這裡：${ZT.TOOLS.filter((t) => (ZT.GROUPS.find((g) => g.id === t.group) || {}).photo).map((t) => t.name).join('、')}。照片只在你的電腦裡處理，不會上傳。`;
 const photoSide = (html) => html
+  .replace('<html lang="zh-Hant-TW" data-world="all">', '<html lang="zh-Hant-TW" data-world="photo">')   // (right without JS too)
   .replace(/<title>[^<]*<\/title>/, '<title>ZhuyuanTools・拍攝</title>')
   .replace(/(<meta property="og:title" content=")[^"]*/, '$1ZhuyuanTools・拍攝')
   .replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*/g, `$1${PHOTO_DESC}`)
   .replace(/(<meta property="og:url" content=")[^"]*/, '$1https://tools.zhuyuan.tw/photo')
   .replace(/(<meta property="og:image" content=")[^"]*/, '$1https://tools.zhuyuan.tw/assets/og-photo.png');
+
+// At start-up: every tool in shared/tools.js has its route, its counter fields and its card on the home page (a
+// forgotten one is only a warning — the site still runs).
+function checkTools() {
+  let home = '';
+  try { home = fs.readFileSync(path.join(ROOT, 'home', 'index.html'), 'utf8'); } catch {}
+  for (const t of ZT.TOOLS) {
+    if (!MOUNTS.some((m) => m.tool === t.id && m.route === t.path)) console.warn(`tools.js: ${t.id} has no route ${t.path} in MOUNTS`);
+    if (!FIELDS[t.id]) console.warn(`tools.js: ${t.id} has no FIELDS entry`);
+    if (!ZT.GROUPS.some((g) => g.id === t.group)) console.warn(`tools.js: ${t.id} has an unknown group ${t.group}`);
+    if (!home.includes(`href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} has no card on the home page`);
+  }
+}
 
 // ---------- 照片挑選's demo photos ----------
 const DEMO_ZIP = path.join(ROOT, 'demo.zip');
@@ -342,5 +358,6 @@ http.createServer((req, res) => {
   route(req, res, url);
 }).listen(PORT, HOST, () => {
   console.log(`ZhuyuanTools on http://${HOST}:${PORT}/`);
+  checkTools();
   demoPhotos().then((l) => console.log(`照片挑選 demo: ${l.size} photos`), () => {});   // unpacked before anyone asks
 });

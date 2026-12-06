@@ -662,7 +662,7 @@ body.culling { background: #000; color-scheme: dark; }
   #togFilm { position: relative; }
 }
 
-/* the sweep between the light steps and the dark one (app.js), as the home page's between 日常 and 拍攝 */
+/* the sweep between the light steps and the dark one (app.js), as the home page's between 全部 and 拍攝 */
 .sweep { position: fixed; inset: 0; z-index: 1000; overflow: hidden; touch-action: none; }
 .sweep i { position: absolute; left: 50%; top: 50%; display: block; will-change: transform; }
 

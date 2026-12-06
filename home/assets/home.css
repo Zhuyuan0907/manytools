@@ -1,11 +1,13 @@
-/* ZhuyuanTools home — two sides behind one switch, 日常 and 拍攝, each one screen, the same page in both: a headline
-   with live numbers and a drop area (top), the side's tools as themed cards under small group labels (bottom).
-   Switching only changes which tools are there; three bands sweep across from the bottom left to the top right while
-   it happens (home.js), under the header and footer, which stay. The side is html[data-world], set before the first
-   paint (index.html).
-   Wide: the cards in a row (eight on 日常, five on 拍攝). Big screens: zoomed (home.js). Ultra-wide: the words on the
-   left, the drop area over the cards on the right. 641–1100 (iPads, small laptops, unfolded foldables): the groups as
-   columns of cards. Phones: the groups as cards of rows, the switch at the bottom under the thumb. */
+/* ZhuyuanTools home — every tool on one screen, grouped by the file a visitor has (影片 · PDF · 頭貼 · 圖片 · 攝影),
+   behind one switch: 全部 (/) shows every group, 拍攝 (/photo) the photo ones; three bands sweep across from the bottom
+   left to the top right as it changes (home.js). The view is html[data-world], set before the first paint (index.html).
+   On top a one-line headline and a slim drop bar; under it the tools as themed cards that wrap onto more rows — a
+   card's text never shrinks with the number of tools (names ≥ 16 px, the line under them ≥ 14 px). Computers and
+   tablets: the page is exactly one screen tall and home.js shares out the height that's left between the cards'
+   pictures; where even small pictures don't fit, the cards drop them and become icon cards (.shelf[data-density]);
+   then a compact top (html[data-lead]); past that the shelf scrolls inside itself, never the page. Big screens:
+   zoomed (home.js). Ultra-wide: the words on the left, the drop bar over the cards on the right. Phones: each group a
+   card of rows, the switch at the bottom under the thumb; on their side, icon tiles. */
 :root {
   --ink: #17202c;
   --ink-2: #485365;
@@ -41,12 +43,19 @@ body {
   /* Chinese breaks only at punctuation (clean breaks); each phrase span stays whole */
   word-break: keep-all; overflow-wrap: anywhere;
 }
-h1, h2, p, dl, dd { margin: 0; }
+h1, h2, p { margin: 0; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--blue) 50%, transparent); outline-offset: 3px; }
 .file-in { display: none; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.app { zoom: var(--z, 1); min-height: calc(100vh / var(--z, 1)); min-height: calc(100dvh / var(--z, 1)); max-width: 1320px; margin: 0 auto; padding: 16px 32px 18px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 14px; }
+.app {
+  zoom: var(--z, 1); min-height: calc(100vh / var(--z, 1)); min-height: calc(100dvh / var(--z, 1)); max-width: 1320px; margin: 0 auto;
+  padding: 16px 32px; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-auto-rows: auto; gap: 14px;
+}
+/* a computer or a tablet (with JS): exactly one screen tall, for home.js to share out (the footer is an implicit row:
+   hidden, it leaves no gap) — any window wider than 1000 too, however short (phones on their side scroll instead) */
+@media (min-width: 641px) and (min-height: 501px), (min-width: 1001px) { html.js .app { height: calc(100vh / var(--z, 1)); height: calc(100dvh / var(--z, 1)); } }
 
 /* ================= header: name, and the switch ================= */
 .top { position: relative; z-index: 95; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -64,7 +73,7 @@ h1, h2, p, dl, dd { margin: 0; }
   border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: inherit; font-weight: 700; font-size: .95rem; cursor: pointer; white-space: nowrap;
   -webkit-tap-highlight-color: transparent; transition: color .3s;
 }
-.switch button[aria-selected="true"], html[data-world="daily"] .switch:not([data-to]) [data-world="daily"], html[data-world="photo"] .switch:not([data-to]) [data-world="photo"] { color: #fff; }
+.switch button[aria-selected="true"], html[data-world="all"] .switch:not([data-to]) [data-world="all"], html[data-world="photo"] .switch:not([data-to]) [data-world="photo"] { color: #fff; }
 @media (pointer: coarse) { .switch button { height: 44px; } }
 .switch-thumb {
   position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: var(--ink);
@@ -73,86 +82,105 @@ h1, h2, p, dl, dd { margin: 0; }
 html[data-world="photo"] .switch-thumb { transform: translateX(100%); }
 /* pressed: the thumb (and which label is lit) moves at once, above the sweep */
 .switch[data-to="photo"] .switch-thumb { transform: translateX(100%); }
-.switch[data-to="daily"] .switch-thumb { transform: none; }
+.switch[data-to="all"] .switch-thumb { transform: none; }
 .switch[data-to] button[aria-selected] { color: var(--ink-2); }
-.switch[data-to="photo"] button[data-world="photo"], .switch[data-to="daily"] button[data-world="daily"] { color: #fff; }
+.switch[data-to="photo"] button[data-world="photo"], .switch[data-to="all"] button[data-world="all"] { color: #fff; }
 
-/* ================= the two sides: the same page ================= */
-main { display: grid; align-content: center; min-width: 0; }
-html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none; }
-.world { display: grid; align-content: center; gap: clamp(22px, 4.5vh, 44px); min-width: 0; }
+/* ================= the panel: the top, then the tools ================= */
+main { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.world { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 18px; min-width: 0; min-height: 0; }
+/* the view: 拍攝 shows the photo groups and its own words */
+html:not([data-world="photo"]) .v-photo, html[data-world="photo"] .v-all, html[data-world="photo"] .group:not([data-photo]) { display: none !important; }
+/* without JS: the cards are links and work; the switch and the drop bar would do nothing, so they aren't there */
+html:not(.js) :is(.switch, .drop) { display: none; }
 
-/* top: headline | drop area */
-.lead { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 44px; align-items: stretch; }
-.lead-text { display: grid; align-content: center; gap: 12px; }
-.lead h1 { font-size: clamp(2.2rem, min(.9rem + 3.2vw, 7.4vh), 3.9rem); line-height: 1.14; font-weight: 800; letter-spacing: -.01em; font-feature-settings: "halt"; }
-.lead h1 > span { display: block; white-space: nowrap; }
+/* top: headline | drop bar */
+.lead { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: center; }
+.lead-text { display: grid; align-content: center; gap: 4px; }
+.lead h1 { font-size: 1.875rem; line-height: 1.3; font-weight: 800; letter-spacing: -.01em; font-feature-settings: "halt"; }
+.lead h1 > span { display: inline-block; white-space: nowrap; }   /* (two lines only between its halves) */
 .lead h1 .soft { color: #66707f; }
-.sub { color: var(--ink-2); font-size: clamp(.98rem, 1.9vh, 1.12rem); }
+.sub { color: var(--ink-2); font-size: .9375rem; }
 .sub > span { display: inline-block; }
-.nums { color: var(--muted); font-size: .86rem; }
-.nums b { color: var(--ink); font-weight: 700; }
-.nums .n-c:not([hidden]) ~ .n-c:not([hidden])::before { content: "・"; }
-/* the word for the reader's own device */
+/* the word for the reader's own device: a phone (the same test as the desk tools'), a touch tablet, else a computer */
 .on-pad, .on-phone { display: none; }
-@media (hover: none) and (pointer: coarse) and (min-width: 641px) { .on-pc { display: none; } .on-pad { display: inline; } }
-@media (max-width: 640px), (orientation: landscape) and (max-height: 500px) { .on-pc, .on-pad { display: none; } .on-phone { display: inline; } }
-/* 照片挑選 is for a computer (or a tablet): a phone (a finger on a small screen) doesn't get it offered at all */
+@media (hover: none) and (pointer: coarse) { .on-pc { display: none; } .on-pad { display: inline; } }
+html[data-phone] :is(.on-pc, .on-pad) { display: none; }
+html[data-phone] .on-phone { display: inline; }
+/* the desk tools (照片挑選, 影片剪輯, maimai 剪輯) aren't offered on a phone at all: their cards, choices and icons
+   (html[data-phone], from ZT.PHONE — the same test in the CSS and the JS) */
+html[data-phone] .desk-tool { display: none !important; }
+/* (no JS: the same test as ZT.PHONE in shared/tools.js, written out — keep the two the same) */
 @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
-  .desk-tool { display: none !important; }
-  .stack .desk-tool + img { display: block !important; }
-  /* the row after it is the group's first now: no hairline above it */
-  .tool.desk-tool + .tool::before { content: none; }
-  /* no keyboard: no key numbers on the choices (they'd start at 2) */
-  .ask .opt kbd { display: none; }
-  .ask .opt { padding-left: 14px; }
+  html:not(.js) .desk-tool { display: none !important; }
+  html:not(.js) .tool.desk-tool + .tool::before { content: none; }
+  html:not(.js) :is(.on-pc, .on-pad) { display: none; }
+  html:not(.js) .on-phone { display: inline; }
 }
-/* the drop area's icons without 照片挑選's: 圖片壓縮 and 照片參數 overlap as the pair did (fanned the same way) */
-@media (pointer: coarse) and (max-width: 600px) {
-  .stack img.desk-tool + img { margin-left: 0 !important; transform: rotate(-6deg) !important; }
-  .stack .desk-tool + img + img { display: block !important; margin-left: -16px; transform: rotate(8deg) !important; }
-}
-@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
-  .stack img.desk-tool + img { transform: none !important; }
-  .stack img.desk-tool + img + img { display: none !important; }
-}
+html[data-phone] .tool.desk-tool + .tool::before { content: none; }   /* (the row after it starts its group card) */
+html[data-phone] .ask .opt kbd { display: none; }                     /* (no keyboard) */
+html[data-phone] .ask .opt { padding-left: 14px; }
 
-/* the drop area (wide screens: the same height on both sides, so the headline stays put when switching) */
-@media (min-width: 1101px) { .drop { min-height: clamp(170px, 30vh, 290px); } }
+/* the drop bar: icons, what to do, a button — click it for the file picker; files dropped anywhere on the page land
+   here too */
 .drop {
-  position: relative; display: grid; place-content: center; justify-items: center; gap: 6px; text-align: center; padding: clamp(14px, 3vh, 36px) 22px;
-  border-radius: 24px; background: #fff; border: 2px dashed #c3cedb; cursor: pointer; outline-offset: 4px;
-  box-shadow: var(--shadow); transition: border-color .15s, background-color .15s, transform .15s;
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; align-content: center; gap: 0 16px;
+  min-height: 84px; padding: 10px 18px 10px 16px; border-radius: 18px; background: #fff; border: 2px dashed #c3cedb; cursor: pointer;
+  box-shadow: var(--shadow); transition: border-color .15s, background-color .15s, transform .15s; -webkit-tap-highlight-color: transparent;
+}
+.drop .stack { grid-column: 1; grid-row: 1 / span 3; }
+.drop-title, .drop-hint, .drop-formats { grid-column: 2; min-width: 0; }
+.drop-title { font-size: 1.0625rem; line-height: 1.4; }
+.drop-hint { color: var(--ink-2); font-size: .875rem; line-height: 1.45; }
+.drop-formats { color: var(--muted); font-size: .8125rem; line-height: 1.45; letter-spacing: .02em; }
+.drop-formats .sep { font-style: normal; margin: 0 6px; color: var(--line-strong); }
+.drop-btn {
+  grid-column: 3; grid-row: 1 / span 3; display: inline-flex; align-items: center; height: 38px; padding: 0 18px; border-radius: 999px;
+  background: var(--ink); color: #fff; font-size: .875rem; font-weight: 700; white-space: nowrap;
 }
 .drop.over { border-color: var(--ink-2); transform: translateY(-2px); }
 .drop.over.video { border-color: var(--blue); background: var(--blue-soft); }
 .drop.over.pdf { border-color: var(--green); background: var(--green-soft); }
 .drop.over.image { border-color: var(--orange); background: var(--orange-soft); }
-.stack { display: flex; gap: 14px; padding: 4px 6px; margin-bottom: 4px; }
-.stack img { width: clamp(44px, 7vh, 66px); height: clamp(44px, 7vh, 66px); border-radius: 15px; box-shadow: 0 6px 16px rgba(23, 32, 44, .14); transition: transform .2s; display: block; }
+.stack { display: flex; align-items: center; padding: 2px 4px; }
+.stack img { width: 40px; height: 40px; border-radius: 11px; box-shadow: 0 4px 12px rgba(23, 32, 44, .16); transition: transform .2s; display: block; }
+.stack img + img { margin-left: -10px; }
 .stack img:first-child { transform: rotate(-8deg); }
-.stack img:last-child { transform: rotate(8deg); }
-.drop.over .stack img:first-child { transform: rotate(-14deg) translateY(-4px); }
-.drop.over .stack img:last-child { transform: rotate(14deg) translateY(-4px); }
-.drop-title { font-size: clamp(1.15rem, 2.5vh, 1.5rem); }
-.drop-hint { color: var(--ink-2); }
-.drop-formats { color: var(--muted); font-size: .8rem; letter-spacing: .02em; }
-.drop-formats .sep { font-style: normal; margin: 0 6px; color: var(--line-strong); }
+.stack img:nth-child(2) { position: relative; transform: translateY(-3px); }
+.stack img:nth-child(3) { transform: rotate(8deg); }
+.drop.over .stack img:first-child { transform: rotate(-14deg) translateY(-3px); }
+.drop.over .stack img:nth-child(3) { transform: rotate(14deg) translateY(-3px); }
 .d-mob { display: none; }
 .busy { pointer-events: none; }
 .busy .drop-title::after { content: "…"; }
 
-/* the tools: groups on one grid of equal columns (seven on 日常, five on 拍攝), each group's name over its cards */
-.shelf { --cols: 8; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 10px 14px; }
-#photo .shelf { --cols: 5; }
-.group { grid-column: span var(--n); display: grid; grid-template-columns: subgrid; grid-template-rows: auto 1fr; row-gap: 10px; align-content: start; min-width: 0; }
-.g-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: .8rem; font-weight: 700; color: var(--muted); letter-spacing: .14em; }
+/* ================= the tools ================= */
+/* The shelf has the height that's left (a computer or a tablet); its groups wrap onto rows, the groups of a row share
+   its width (each card in a row equally wide), every card at least --cw wide — a group too wide for what's left of a
+   row starts the next one, groups never split (one wider than a whole row puts its cards in balanced rows: --cols,
+   from home.js). Each group's cards are as tall as the row; their pictures all --art tall (home.js), so the seams line
+   up. */
+.shelf { --art: clamp(56px, 11vh, 130px); position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* (still too tall: it scrolls inside itself, fading out at the bottom; the padding is the cards' shadows' room) */
+.shelf.scrolls { overflow-y: auto; margin: 0 -10px; -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.shelf.scrolls .shelf-in { padding: 4px 10px 24px; }
+/* (centred while it fits, from the top when it doesn't: auto margins never go below 0) */
+.shelf-in { margin-block: auto; display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px 14px; padding: 4px 0 2px; }
+.group {
+  --cw: 146px; --cmax: 250px;
+  flex: var(--n) 1 calc(var(--cols, var(--n)) * (var(--cw) + 14px) - 14px); max-width: calc(var(--cols, var(--n)) * (var(--cmax) + 14px) - 14px); min-width: 0;
+  display: grid; grid-template-columns: repeat(var(--cols, var(--n)), minmax(0, 1fr)); grid-template-rows: auto; grid-auto-rows: 1fr; gap: 6px 14px;
+}
+/* (the pictures at their tallest and still room to spare: the top and the tools together in the middle) */
+html.loose .world { grid-template-rows: auto auto; align-content: center; row-gap: clamp(18px, 4.5vh, 44px); }
+.g-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: .9375rem; line-height: 1.35; font-weight: 700; color: var(--ink-2); letter-spacing: .06em; }
 .g-label::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }
+
 .tool {
   --c: var(--blue); --cs: var(--blue-strong); --soft: var(--blue-soft);
-  position: relative; display: grid; grid-template-rows: auto 1fr; min-width: 0; border-radius: 18px; overflow: hidden;
-  background: #fff; border: 1px solid var(--line); box-shadow: var(--shadow); color: inherit; text-decoration: none;
-  transition: transform .2s, box-shadow .2s, border-color .2s; -webkit-tap-highlight-color: transparent;
+  position: relative; display: grid; grid-template-rows: var(--art) 1fr; min-width: 0; border-radius: 18px; overflow: hidden;
+  background: #fff; border: 1px solid var(--line); box-shadow: var(--shadow); color: inherit; text-decoration: none; container-type: inline-size;
+  transition: transform .2s, box-shadow .2s, border-color .2s, opacity .2s, filter .2s; -webkit-tap-highlight-color: transparent;
 }
 .tool.reel { --c: var(--indigo); --cs: var(--indigo-strong); --soft: var(--indigo-soft); }
 .tool.mai { --c: var(--rose); --cs: var(--rose-strong); --soft: var(--rose-soft); }
@@ -166,45 +194,63 @@ html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none
 .tool.rename { --c: var(--lime); --cs: var(--lime-strong); --soft: var(--lime-soft); }
 .tool.image { --c: var(--orange); --cs: var(--orange-strong); --soft: var(--orange-soft); }
 .tool.exif { --c: var(--gold); --cs: var(--gold-strong); --soft: var(--gold-soft); }
-.tool .ico { display: none; }
-.tool > .art { grid-row: 1; grid-column: 1; }
-.tool > .tool-text { grid-row: 2; grid-column: 1; }
 .art {
-  display: grid; place-items: center; height: clamp(84px, 15vh, 150px); padding: 10px 8px; background-color: var(--soft);
+  grid-row: 1; display: grid; place-items: center; min-height: 0; padding: 8px; background-color: var(--soft); overflow: hidden;
   background-image: linear-gradient(rgba(23, 32, 44, .045) 1px, transparent 1px), linear-gradient(90deg, rgba(23, 32, 44, .045) 1px, transparent 1px);
   background-size: 22px 22px; container-type: size;
 }
 .art svg { width: auto; height: 100%; max-width: 100%; display: block; }
-.tool-text { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; padding: 13px 16px 16px; min-width: 0; }
-/* (the word sized by its card: eight to a row, the longest — ZhuyuanLoveConvert — would run past a narrow one) */
-.word { font-size: min(.74rem, calc((100cqi - 34px) / 10.7)); font-weight: 800; color: var(--ink-2); letter-spacing: -.01em; white-space: nowrap; }
-@container (max-width: 140px) { .word { display: none; } }
-@container (max-width: 150px) { .tool-text { padding-left: 12px; padding-right: 12px; } } /* (Gravatar 頭貼查詢 on one line) */
-.word i { font-style: normal; color: var(--seal); }
-.word u { text-decoration: none; color: var(--c); }
-/* a name is as big as its card has room for (the longest, Gravatar 頭貼查詢, is 8.5 em) down to 1rem; narrower than that,
-   it goes on two lines at its space, nowhere else */
-.tool { container-type: inline-size; }
-.tool-name { --fit: calc((100cqi - 36px) / 9); font-size: max(.75rem, min(clamp(1.1rem, 2.1vh, 1.3rem), var(--fit))); line-height: 1.4; word-break: keep-all; }
-/* the line under it the same way (the longest are 11 em), down to .75rem; where it still wraps, only between phrases —
-   the <wbr>s and spaces in it — never a word cut or one character left alone */
-.tool-desc { --ds: .85rem; color: var(--ink-2); font-size: max(.75rem, min(var(--ds), calc((100cqi - 40px) / 11.3))); white-space: nowrap; word-break: keep-all; }
-@media (min-width: 1101px) { .tool-desc { white-space: normal; } } /* (a narrow card: at its space or <wbr>) */
-/* the way in: a round arrow on the seam between picture and words */
+/* the tool's own icon (its favicon, its page's logo) on the seam on the left, the way in on the right */
+.ico { position: absolute; z-index: 1; left: 12px; top: calc(var(--art) - 20px); display: block; }
+.ico img { display: block; width: 40px; height: 40px; border-radius: 10px; box-shadow: 0 0 0 3px #fff, 0 2px 6px rgba(23, 32, 44, .14); }
 .go {
-  grid-row: 2; grid-column: 1; justify-self: end; align-self: start; position: relative; margin: -16px 12px 0 0;
-  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  position: absolute; z-index: 1; right: 12px; top: calc(var(--art) - 16px); width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
   background: #fff; color: var(--cs); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 30%, var(--line)), 0 2px 6px rgba(23, 32, 44, .08); transition: transform .2s, background .2s, color .2s;
 }
 .go svg { width: 16px; height: 16px; }
+.tool-text { grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; padding: 26px 12px 13px 14px; min-width: 0; }
+/* the wordmark: only where it leaves the picture room (home.js: html.words) */
+.word { display: none; font-size: min(.75rem, (100cqi - 26px) / 10.7); line-height: 1.5; font-weight: 800; color: var(--ink-2); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; }
+html.words .word { display: block; }
+.word i { font-style: normal; color: var(--seal); }
+.word u { text-decoration: none; color: var(--c); }
+/* the name and the line under it: as big as the card has room for, never below 16 / 14 px; where they still wrap,
+   only at their spaces and <wbr>s (keep-all), never one character alone */
+.tool-name { font-size: clamp(1rem, (100cqi - 26px) / 9, 1.25rem); line-height: 1.35; }
+.tool-desc { color: var(--ink-2); font-size: clamp(.875rem, (100cqi - 26px) / 15, .9375rem); line-height: 1.45; }
+/* 「新」 on a tool's icon for its first three weeks (home.js, from ZT.TOOLS[].added) */
+.new {
+  position: absolute; top: -6px; right: -9px; min-width: 20px; height: 18px; padding: 0 4px; border-radius: 9px; background: #c8352a;
+  color: #fff; font: 700 11.5px/18px var(--font); text-align: center; box-shadow: 0 0 0 2px #fff; pointer-events: none;
+}
 .tool:active { transform: translateY(-1px); }
-.drop, .opt { -webkit-tap-highlight-color: transparent; }
-/* a file held over a tool: let go and that tool opens with it */
+/* a file held over the page: the tools that can't open it fade; held over a tool, it says what letting go does */
+.shelf.dragging .tool.cant:not(.target) { opacity: .4; filter: saturate(.3); }
 .tool.target { border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 35%, transparent), 0 18px 40px rgba(23, 32, 44, .14); transform: translateY(-4px); }
+.tool.target.cant { border-color: var(--line-strong); box-shadow: var(--shadow); transform: none; }
 .drop-tag {
-  position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 3; padding: 3px 12px; border-radius: 999px; white-space: nowrap;
+  position: absolute; left: 50%; top: 8px; transform: translateX(-50%); z-index: 3; padding: 3px 12px; border-radius: 999px; white-space: nowrap;
   background: var(--c, #17202c); color: #fff; font-size: .8rem; font-weight: 700; pointer-events: none;
 }
+.tool.cant .drop-tag { background: var(--ink-2); }
+
+/* icon cards (where even small pictures don't fit): the icon on the left, the words beside it — a phone's row as a card */
+.shelf[data-density="icon"] .group { --cw: 176px; --cmax: 320px; }
+.shelf[data-density="icon"] .tool { grid-template-rows: none; grid-template-columns: 36px minmax(0, 1fr); align-items: center; column-gap: 11px; padding: 10px 12px; border-radius: 14px; }
+.shelf[data-density="icon"] :is(.art, .go, .word) { display: none !important; }
+.shelf[data-density="icon"] .ico { position: relative; left: auto; top: auto; grid-column: 1; }
+.shelf[data-density="icon"] .ico img { width: 36px; height: 36px; border-radius: 9px; box-shadow: 0 1px 3px rgba(23, 32, 44, .12); }
+.shelf[data-density="icon"] .tool-text { grid-row: auto; grid-column: 2; padding: 0; }
+.shelf[data-density="icon"] .tool-name { font-size: 1rem; }
+.shelf[data-density="icon"] .tool-desc { font-size: .875rem; }
+.shelf[data-density="icon"] .drop-tag { top: 4px; left: auto; right: 6px; transform: none; padding: 1px 9px; font-size: .75rem; }
+/* …and the compact top, if that's still not enough (a laptop at 125 %, 1093 × 525) */
+html[data-lead="compact"] .world { row-gap: 12px; }
+html[data-lead="compact"] .lead h1 { font-size: 1.25rem; }
+html[data-lead="compact"] :is(.sub, .drop-hint, .drop-formats, .foot) { display: none; }
+html[data-lead="compact"] .drop { min-height: 56px; padding: 6px 14px; }
+html[data-lead="compact"] .drop-btn { height: 34px; }
+html[data-lead="compact"] .stack img { width: 34px; height: 34px; }
 
 /* the cards' pictures; in a small one the words and chips go (they'd be specks), short bars stand in for names */
 .tbar { display: none; stroke: #c3cedb; stroke-width: 6; stroke-linecap: round; }
@@ -253,19 +299,19 @@ html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none
   }
 }
 
-/* ================= photos in: which tool ================= */
+/* ================= files in: which tool ================= */
 .ask {
-  width: min(540px, calc(100vw - 32px)); padding: 24px 24px 18px; border: 0; border-radius: 20px; color: var(--ink);
+  width: min(560px, calc(100vw - 32px)); padding: 24px 24px 18px; border: 0; border-radius: 20px; color: var(--ink);
   background: #fff; box-shadow: 0 0 0 1px var(--line), 0 30px 80px rgba(23, 32, 44, .25);
 }
 .ask::backdrop { background: rgba(23, 32, 44, .32); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
-.ask-n { font-size: .86rem; font-weight: 700; color: var(--muted); }
+.ask-n { font-size: .875rem; font-weight: 700; color: var(--muted); }
 .ask h2 { font-size: 1.45rem; margin: 2px 0 14px; }
 .ask-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .opt {
   --c: var(--orchid); --soft: var(--orchid-soft);
   position: relative; display: grid; justify-items: start; gap: 1px; padding: 13px 14px 13px 48px; border-radius: 14px; text-align: left; cursor: pointer;
-  border: 1px solid var(--line); background: #fff; color: inherit; font: inherit; transition: border-color .15s, background .15s;
+  border: 1px solid var(--line); background: #fff; color: inherit; font: inherit; transition: border-color .15s, background .15s; -webkit-tap-highlight-color: transparent;
 }
 .opt.rename { --c: var(--lime); --soft: var(--lime-soft); }
 .opt.reel { --c: var(--indigo); --soft: var(--indigo-soft); }
@@ -275,14 +321,16 @@ html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none
 .opt.video { --c: var(--blue); --soft: var(--blue-soft); }
 .opt.image { --c: var(--orange); --soft: var(--orange-soft); }
 .opt.exif { --c: var(--gold); --soft: var(--gold-soft); }
+.opt.crop { --c: var(--pink); --soft: var(--pink-soft); }
 .opt kbd { position: absolute; left: 13px; top: 14px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; background: var(--soft); color: var(--c); font: 800 .8rem var(--mono); }
-.opt b { font-size: 1.06rem; }
-.opt span { font-size: .82rem; color: var(--ink-2); white-space: nowrap; }
+.opt b { display: flex; align-items: center; gap: 7px; font-size: 1.06rem; }
+.opt b img { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+.opt span { font-size: .875rem; color: var(--ink-2); white-space: nowrap; }
 .opt.best { border-color: var(--c); background: var(--soft); box-shadow: 0 0 0 1px var(--c); }
 .opt.best kbd { background: var(--c); color: #fff; }
-.opt.best::after { content: "建議"; position: absolute; right: 12px; top: 11px; font-size: .72rem; font-weight: 800; color: var(--c); }
+.opt.best::after { content: "建議"; position: absolute; right: 12px; top: 11px; font-size: .75rem; font-weight: 800; color: var(--c); }
 .opt:disabled { opacity: .4; cursor: not-allowed; }
-.ask-why { min-height: 1.4em; margin-top: 12px; color: var(--ink-2); font-size: .86rem; }
+.ask-why { min-height: 1.4em; margin-top: 12px; color: var(--ink-2); font-size: .875rem; }
 .ask form { display: flex; justify-content: flex-end; margin-top: 4px; }
 .ask-x { height: 38px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
 
@@ -291,127 +339,82 @@ html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none
   .switch button:not([aria-selected="true"]):hover { color: var(--ink); }
   .opt:hover:not(:disabled) { border-color: var(--c); }
   .ask-x:hover { border-color: var(--ink-2); }
-  .drop:hover { border-color: var(--ink-2); transform: translateY(-2px); }
-  .drop:hover .stack img:first-child { transform: rotate(-14deg) translateY(-4px); }
-  .drop:hover .stack img:last-child { transform: rotate(14deg) translateY(-4px); }
+  .drop:hover { border-color: var(--ink-2); }
+  .drop:hover .drop-btn { background: #000; }
+  .drop:hover .stack img:first-child { transform: rotate(-14deg) translateY(-3px); }
+  .drop:hover .stack img:nth-child(3) { transform: rotate(14deg) translateY(-3px); }
   .tool:hover { border-color: color-mix(in srgb, var(--c) 40%, var(--line)); box-shadow: 0 2px 4px rgba(23, 32, 44, .05), 0 18px 40px rgba(23, 32, 44, .12); transform: translateY(-3px); }
   .tool:hover .go { background: var(--c); color: #fff; transform: translateX(3px); }
 }
-/* a finger: the words say tap, not drag */
+/* a finger: the words say tap, not drag; no button (the whole bar is one), an arrow instead */
 @media (hover: none) and (pointer: coarse) {
-  .d-desk { display: none; }
+  .d-desk, .drop-btn, .drop-formats { display: none; }
   .d-mob { display: inline; }
+  .drop::after { content: ""; grid-column: 3; grid-row: 1 / span 3; width: 9px; height: 9px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: 6px; }
+  .drop:active { background: var(--line); }
 }
 
-/* ================= the sweep between the sides ================= */
+/* ================= the sweep between the views ================= */
 /* three bands from the bottom left to the top right (sized and moved by home.js) */
 .sweep { position: fixed; inset: 0; z-index: 90; overflow: hidden; touch-action: none; }
 .sweep i { position: absolute; left: 50%; top: 50%; display: block; will-change: transform; }
-/* after it: the side is already there (no fading in behind the band), its parts settle a few pixels */
+/* after it: the view is already there (no fading in behind the band), its parts settle a few pixels */
 @media (prefers-reduced-motion: no-preference) and (min-width: 641px) {
-  .world.enter .in { animation: rise .3s cubic-bezier(.16, 1, .3, 1) backwards; animation-delay: calc(var(--i, 0) * 25ms); }
+  .world.enter .in { animation: rise .3s cubic-bezier(.16, 1, .3, 1) backwards; animation-delay: calc(var(--i, 0) * 22ms); }
   @keyframes rise { from { transform: translate(-6px, 6px); } }
 }
 /* without motion: a quick fade */
 .world.fade { animation: fade .2s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 
-.foot { position: relative; z-index: 95; display: flex; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; }
-/* the advice to use Chrome is for computers */
-@media (hover: none) and (pointer: coarse) { .foot span:first-child { display: none; } .foot { justify-content: center; } }
+/* the footer: the advice to use Chrome (computers), what's been done here, and what's kept of it */
+.foot { container-type: inline-size; position: relative; z-index: 95; display: flex; justify-content: space-between; align-items: baseline; gap: 2px 16px; flex-wrap: wrap; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+.foot-r { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 2px; }
+.nums b { display: inline-block; text-align: right; color: var(--ink); font-weight: 700; }
+/* a narrow footer: the numbers on their own line (no 「｜」 left at the end of one) */
+@container (max-width: 720px) { .nums { flex-basis: 100%; } .nums .sep { display: none; } }
+.nums .sep { font-style: normal; margin: 0 6px; color: var(--line-strong); }
+.nums .n-c:not([hidden]) ~ .n-c:not([hidden])::before { content: "・"; }
+html[data-world="photo"] .nums .n-c:not(.n-photo) { display: none; }
+html[data-world="photo"] .nums .n-photo::before { content: none !important; }
+@media (hover: none) and (pointer: coarse) { .foot-tip { display: none; } .foot { justify-content: center; text-align: center; } .foot-r { justify-content: center; } }
 .toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 96; max-width: calc(100vw - 32px); padding: 10px 18px; border-radius: 12px; background: #17202c; color: #fff; font-size: .92rem; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
 
 /* ================= sizes =================
-   wide ≥ 1101 (above, sized by the screen's height) · big screens: zoomed by home.js · ultra-wide (21:9, 32:9) ·
-   641–1100 laptops, iPads, unfolded foldables · ≤ 640 phones · phones on their side · two screens */
-@media (max-height: 800px) and (min-width: 641px) and (max-width: 1100px) {
-  .lead h1 { font-size: clamp(2rem, .8rem + 2.8vw, 3.1rem); }
-  .lead-text { gap: 9px; }
-  .drop { padding: 14px 22px; gap: 4px; }
-  .stack { margin-bottom: 2px; }
-  .stack img { width: 46px; height: 46px; }
-  .art { height: 96px; }
-}
-@media (max-height: 700px) and (min-width: 641px) and (max-width: 1100px) {
-  .world { gap: 20px; }
-  .art { height: 84px; }
-  .tool-text { padding: 10px 14px 13px; }
-}
+   ≥ 641 (above: the shelf shares out the height) · ultra-wide (21:9, 32:9) · ≤ 1100 tablets, small laptops · ≤ 640
+   phones · phones on their side · two screens */
 @media (max-height: 620px) and (min-width: 641px) {
   .app { gap: 10px; padding-top: 10px; padding-bottom: 10px; }
+  .world { gap: 14px; }
 }
 
-/* ultra-wide (21:9, 32:9): the screen is wide and not tall — the words and the drop area on the left, the cards
-   on the right, their bottoms in line */
+/* ultra-wide (21:9, 32:9): the screen is wide and not tall — the words on the left, the drop bar and the cards on the
+   right */
 @media (min-aspect-ratio: 21/10) and (min-width: 1900px) {
   .app { max-width: 2600px; padding-left: 48px; padding-right: 48px; }
-  .world { grid-template-columns: minmax(380px, 1fr) minmax(0, 2.15fr); grid-template-rows: auto auto; align-items: center; column-gap: clamp(48px, 4vw, 96px); row-gap: 22px; }
+  .world { grid-template-columns: minmax(360px, 1fr) minmax(0, 2.4fr); grid-template-rows: auto minmax(0, 1fr); column-gap: clamp(48px, 4vw, 96px); row-gap: 18px; }
   .lead { display: contents; }
-  .lead-text { grid-column: 1; grid-row: 1 / span 2; }
-  .drop { grid-column: 2; grid-row: 1; min-height: 0; grid-template-columns: auto auto; column-gap: 22px; padding: 18px 28px; }
-  .drop .stack { grid-row: 1 / span 3; margin: 0; }
+  .lead-text { grid-column: 1; grid-row: 1 / span 2; align-self: center; gap: 12px; }
+  .lead h1 { font-size: 3rem; line-height: 1.18; }
+  .lead h1 > span { display: block; }
+  .sub { font-size: 1.05rem; }
+  .drop { grid-column: 2; grid-row: 1; }
   .shelf { grid-column: 2; grid-row: 2; }
-  .art { height: 168px; }
-  .tool-name { font-size: max(.75rem, min(1.36rem, var(--fit))); }
-  .tool-desc { --ds: .92rem; }
 }
 
-/* 641–1100 (laptops, iPads, unfolded foldables): the groups as columns, each group's cards one under another,
-   pictures on top — on 日常 four columns, 製播 across two of them (its four cards two by two), so no column is more
-   than two cards tall; on 拍攝 three */
+/* tablets and small laptops: the headline can take two lines (only between its halves), the drop bar's file types go */
 @media (max-width: 1100px) and (min-width: 641px) {
-  .app { padding: 16px 24px 18px; }
-  .lead { gap: 28px; }
-  .shelf { --cols: 4; gap: 10px 14px; }
-  #photo .shelf { --cols: 3; }
-  .group { grid-column: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
-  .g-video { grid-column: span 2; grid-template-columns: subgrid; }
-  .tool-desc { --ds: .84rem; white-space: normal; }
-  .art { height: 96px; min-height: 0; }
-  .go { display: grid; width: 34px; height: 34px; margin: -17px 10px 0 0; }
-  .tool-text { align-content: start; padding: 10px 12px 13px; }
-  .tool-name { font-size: 1rem; }
-  .word { font-size: .7rem; }
-}
-/* …and short (a laptop at 125 %, 1093 × 525): no pictures, so both rows of cards fit */
-@media (min-width: 641px) and (max-width: 1100px) and (max-height: 600px) {
-  .tool .art, .tool .go { display: none; }
+  .app { padding: 16px 24px; }
+  .group { --cw: 140px; }   /* (an upright iPad: 圖片 and 攝影 share a row) */
+  .lead { gap: 24px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); }
+  .lead h1 { font-size: 1.625rem; }
+  .drop-formats { display: none; }
 }
 @media (max-width: 900px) and (min-width: 641px) {
-  .lead h1 { font-size: clamp(1.8rem, .8rem + 2.6vw, 2.4rem); }
-  .lead { gap: 20px; }
-  .drop-formats { display: none; }
-  .stack img { width: 44px; height: 44px; }
+  .lead h1 { font-size: 1.5rem; }
+  .drop-btn { display: none; }
 }
-/* iPads on their side, 1024-wide laptops: a little lower */
-@media (min-width: 901px) and (max-width: 1100px) and (max-height: 800px) {
-  .art { height: 84px; }
-  .world { gap: 20px; }
-}
-/* unfolded foldables on their side, small tablets held flat: short as well as narrow */
-@media (max-width: 1100px) and (min-width: 641px) and (max-height: 745px) {
-  .app { padding-top: 12px; padding-bottom: 12px; gap: 10px; }
-  .world { gap: 16px; }
-  .lead h1 { font-size: 1.75rem; }
-  .nums, .drop-formats { display: none; }
-  .drop { padding: 12px 16px; }
-  .stack img { width: 38px; height: 38px; }
-  .art { height: 70px; padding: 6px 10px; }
-  .tool-text { padding: 8px 10px 10px; }
-  .foot { display: none; }
-}
-/* tablets upright: room to spare — sized by the height, so a tall iPad isn't a small island in the middle */
-@media (max-width: 1100px) and (min-width: 641px) and (min-height: 880px) {
-  .world { gap: clamp(40px, 5.5vh, 80px); }
-  .lead h1 { font-size: clamp(2.2rem, 1rem + 2.8vw, 3rem); }
-  .drop { min-height: clamp(200px, 22vh, 300px); }
-  .art { height: clamp(104px, 12vh, 160px); }
-  .tool-name { font-size: 1.12rem; }
-  .tool-desc { --ds: .88rem; }
-}
-
-/* up to 1100: the subtitle in two lines on both sides (only one of them would wrap, and the page would jump) */
-@media (max-width: 1100px) { .sub > span { display: block; } }
+@media (max-width: 760px) and (min-width: 641px) { .group { --cw: 128px; } }   /* (an iPad mini the same) */
 
 /* ================= phones: each group a card of rows, and the switch under the thumb ================= */
 @media (max-width: 640px) {
@@ -420,7 +423,7 @@ html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none
   /* what scrolls under the switch fades out instead of peeking beside it */
   body::after { content: ""; position: fixed; left: 0; right: 0; bottom: 0; height: calc(88px + env(safe-area-inset-bottom)); z-index: 89; pointer-events: none; background: linear-gradient(to top, var(--page) 48%, transparent); }
   main { align-content: start; }
-  .world { gap: 18px; align-content: start; }
+  .world { gap: 16px; align-content: start; }
   .brand { font-size: 1.1rem; }
   .brand img { width: 34px; height: 34px; border-radius: 9px; }
   .switch {
@@ -431,161 +434,138 @@ html[data-world="daily"] #photo, html[data-world="photo"] #daily { display: none
   .switch button { height: 46px; font-size: 1rem; }
   .switch-thumb { top: 5px; bottom: 5px; left: 5px; width: calc(50% - 5px); }
 
-  .lead { grid-template-columns: 1fr; gap: 14px; }
-  .lead-text { gap: 6px; }
-  .lead h1 { font-size: 1.75rem; }
-  .sub { font-size: .9rem; line-height: 1.5; }
-  .nums { font-size: .8rem; }
-  .d-desk { display: none; }
+  .lead { grid-template-columns: 1fr; gap: 12px; }
+  .lead-text { gap: 4px; }
+  .lead h1 { font-size: 1.375rem; line-height: 1.35; }
+  .sub { font-size: .875rem; line-height: 1.5; }
+  .d-desk, .drop-btn, .drop-formats { display: none; }
   .d-mob { display: inline; }
-  /* the drop area: a row like the tools — two icons overlapping, an arrow; a finger taps, it doesn't drag */
-  .drop { grid-template-columns: auto minmax(0, 1fr) auto; justify-items: start; align-items: center; text-align: left; gap: 0 14px; padding: 10px 14px; border-radius: 16px; border: 1px solid var(--line-strong); }
-  .drop::after { content: ""; grid-column: 3; grid-row: 1 / span 2; width: 9px; height: 9px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: 6px; }
-  .drop .stack { grid-row: span 2; margin: 0; padding: 0; gap: 0; }
+  /* the drop bar: a row like the tools — two icons overlapping, an arrow; a finger taps, it doesn't drag */
+  .drop { min-height: 0; padding: 10px 14px; border-radius: 16px; border: 1px solid var(--line-strong); gap: 0 14px; }
+  .drop::after { content: ""; grid-column: 3; grid-row: 1 / span 3; width: 9px; height: 9px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: 6px; }
   .stack img { width: 36px; height: 36px; border-radius: 10px; box-shadow: 0 3px 8px rgba(23, 32, 44, .16); }
   .stack img:nth-child(n+3) { display: none; }
-  .stack img:nth-child(2) { margin-left: -16px; transform: rotate(8deg) !important; }
+  .stack img + img { margin-left: -16px; }
   .stack img:first-child { transform: rotate(-6deg) !important; }
-  .drop-title { font-size: 1.02rem; line-height: 1.4; }
-  .drop-hint { font-size: .82rem; line-height: 1.4; }
-  .drop-formats { display: none; }
+  .stack img:nth-child(2) { transform: rotate(8deg) !important; }
+  .drop-title { font-size: 1.02rem; }
+  .drop-hint { font-size: .875rem; }
   .drop:active { background: var(--line); }
 
-  /* each group: one card, a row per tool (icon, name and what it does, a quiet arrow) with hairlines between —
-     the group's name only where the screen is tall enough (its tools' names say it anyway) */
-  .shelf { --cols: 1; gap: 10px; }
-  #photo .shelf { --cols: 1; }
-  .group { grid-column: auto; grid-template-columns: 1fr; grid-template-rows: none; gap: 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; }
-  .g-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .tool { grid-template-rows: auto; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 9px 12px; border: 0; border-radius: 0; box-shadow: none; }
+  /* each group: one card, its name, then a row per tool (icon, name and what it does, a quiet arrow) with hairlines */
+  .shelf-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0; margin: 0; }
+  .group { display: block; max-width: none; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; }
+  .g-label { padding: 9px 14px 1px; font-size: .875rem; color: var(--muted); }
+  .g-label::after { display: none; }
+  .tool { grid-template-rows: none; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 9px 12px; border: 0; border-radius: 0; box-shadow: none; }
   .tool + .tool::before { content: ""; position: absolute; top: 0; left: 64px; right: 0; height: 1px; background: var(--line); }
   .tool:active { transform: none; background: var(--soft); }
-  .tool .art { display: none; }
-  .tool .ico { display: block; grid-column: 1; grid-row: 1; width: 40px; height: 40px; border-radius: 10px; }
+  .tool .art, .word { display: none !important; }
+  .ico { position: relative; left: auto; top: auto; grid-column: 1; grid-row: 1; }
+  .ico img { box-shadow: none; }
   .tool > .tool-text { grid-column: 2; grid-row: 1; padding: 0; }
-  .word { display: none; }
   .tool-name { font-size: 1.02rem; line-height: 1.35; }
-  .tool-desc { font-size: .8rem; line-height: 1.4; white-space: normal; }
-  .go { grid-column: 3; grid-row: 1; align-self: center; margin: 0; width: 28px; height: 28px; box-shadow: none; background: var(--soft); color: var(--cs); }
-  .foot { font-size: .72rem; justify-content: center; text-align: center; gap: 0 10px; }
+  .tool-desc { font-size: .875rem; line-height: 1.4; }
+  .go { position: static; grid-column: 3; grid-row: 1; align-self: center; width: 28px; height: 28px; box-shadow: none; background: var(--soft); color: var(--cs); }
+  .drop-tag { top: 4px; left: auto; right: 8px; transform: none; }
+  .foot { font-size: .8125rem; justify-content: center; text-align: center; gap: 0 10px; }
 
   .ask { padding: 22px 18px 16px; }
   .ask-opts { grid-template-columns: 1fr; gap: 8px; }
   .opt { padding: 12px 14px 12px 48px; }
   .opt kbd { top: 50%; margin-top: -12px; }
 }
-/* 500–640 (an iPad's Split View half, one screen of a dual-screen phone): groups side by side, 製播 across */
+/* 500–640 (an iPad's Split View half, one screen of a dual-screen phone): groups side by side, 影片 across */
 @media (min-width: 500px) and (max-width: 640px) {
-  .shelf, #photo .shelf { --cols: 2; }
-  .g-video { grid-column: 1 / -1; }
+  .shelf-in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .group[data-group="video"] { grid-column: 1 / -1; }
+  html[data-world="photo"] .shelf-in { grid-template-columns: minmax(0, 1fr); }
   .tool { gap: 0 10px; }
-  .tool .ico { width: 34px; height: 34px; }
+  .ico img { width: 34px; height: 34px; }
   .tool + .tool::before { left: 56px; }
 }
-/* tall phones: room for the groups' names */
-@media (max-width: 640px) and (min-height: 860px) {
-  .group { grid-template-rows: auto; }
-  .g-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; padding: 8px 12px 2px; font-size: .72rem; }
-  .g-label::after { display: none; }
-}
-/* short phones (and short Split View halves): smaller words and rows */
+/* short phones (and short Split View halves): the sub goes, rows a little lower */
 @media (max-width: 640px) and (max-height: 800px) {
-  .lead h1 { font-size: 1.6rem; }
-  .sub, .nums { display: none; }
+  .sub { display: none; }
   .world { gap: 12px; }
-  .shelf { gap: 8px; }
+  .shelf-in { gap: 8px; }
   .tool { padding: 6px 12px; }
-  .tool .ico { width: 34px; height: 34px; }
+  .ico img { width: 34px; height: 34px; }
   .tool + .tool::before { left: 58px; }
 }
-@media (max-width: 380px) {
-  .lead h1 { font-size: 1.6rem; }
-  .drop-hint { font-size: .8rem; }
-}
-/* very short phones (iPhone SE): every tool on the first screen */
-@media (max-width: 640px) and (max-height: 600px) {
-  .lead h1 { font-size: 1.45rem; }
-  .nums { display: none; }
-  .world { gap: 10px; }
-  .drop { padding: 8px 12px; }
-  .tool { padding: 6px 12px; }
-  .tool .ico { width: 34px; height: 34px; }
-  .tool + .tool::before { left: 58px; }
-  .tool-desc { font-size: .76rem; }
+/* a short phone upright (320 × 568): the chooser a little tighter */
+@media (max-width: 640px) and (max-height: 600px) and (orientation: portrait) {
+  .ask { padding-top: 16px; }
+  .ask h2 { margin-bottom: 10px; }
+  .ask-opts { gap: 6px; }
+  .opt { padding-top: 7px; padding-bottom: 7px; }
+  .ask-why { margin-top: 8px; }
 }
 /* a narrow folded phone's cover screen (about 344 wide): even less */
 @media (max-width: 350px) {
   .app { padding-left: 12px; padding-right: 12px; }
   .brand-text .tagline { display: none; }
-  .lead h1 { font-size: 1.45rem; }
+  .lead h1 { font-size: 1.25rem; }
   .tool { gap: 0 10px; padding: 8px 10px; }
-  .tool .ico { width: 34px; height: 34px; }
+  .ico img { width: 34px; height: 34px; }
   .tool + .tool::before { left: 54px; }
 }
 
-/* phones on their side: little height — the words shrink, the groups sit side by side as rows */
+/* phones on their side: little height — a small top, the groups as icon tiles (home.js sets the density); the page
+   scrolls */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) {
   .app { padding: 10px max(20px, env(safe-area-inset-right)) 12px max(20px, env(safe-area-inset-left)); gap: 10px; grid-template-rows: auto auto auto; align-content: start; }
   body::after { display: none; }
   .switch { position: relative; left: auto; bottom: auto; transform: none; width: auto; padding: 4px; }
   .switch button { height: 40px; font-size: .92rem; }
   .switch-thumb { top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); }
-  .world { gap: 14px; align-content: start; }
+  .world { gap: 12px; }
   .lead { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
-  .lead h1 { font-size: 1.5rem; }
-  .sub, .drop-formats, .nums { display: none; }
-  .drop { grid-template-columns: auto minmax(0, 1fr); justify-items: start; align-items: center; text-align: left; gap: 2px 12px; padding: 12px 14px; min-height: 0; }
-  .drop .stack { grid-row: span 2; margin: 0; padding: 0; gap: 0; }
-  .stack img { width: 38px; height: 38px; border-radius: 10px; }
-  .stack img:not(:first-child) { display: none; }
-  .stack img:first-child { transform: none !important; }
+  .lead h1 { font-size: 1.125rem; }
+  .sub, .drop-formats, .drop-btn, .nums { display: none; }
+  .drop { min-height: 0; padding: 8px 14px; }
+  .stack img { width: 34px; height: 34px; }
+  .stack img:nth-child(n+3) { display: none; }
   .drop-title { font-size: 1rem; }
-  .drop-hint { font-size: .8rem; }
-  .shelf { --cols: 3; gap: 6px 12px; align-items: start; }
-  #photo .shelf { --cols: 3; }
-  .group { grid-column: auto; grid-template-columns: 1fr; grid-template-rows: auto; gap: 6px; }
-  .tool { grid-template-rows: auto; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 10px; padding: 8px 10px; border-radius: 12px; }
-  .tool .art, .tool .go, .word { display: none; }
-  .tool-desc { display: block; font-size: .72rem; line-height: 1.35; white-space: nowrap; }
-  .g-video .tool { align-self: start; }
-  .tool .ico { display: block; grid-column: 1; grid-row: 1; width: 32px; height: 32px; border-radius: 8px; }
-  .tool > .tool-text { grid-column: 2; grid-row: 1; padding: 0; }
-  .tool-name { font-size: .92rem; white-space: normal; line-height: 1.3; }
+  .shelf-in { margin: 0; gap: 10px 12px; }
+  .group { gap: 4px 12px; }
+  .shelf[data-density="icon"] .group { --cw: 168px; }
+  .g-label { font-size: .875rem; }
+  .shelf[data-density="icon"] .tool { padding: 9px 10px; column-gap: 10px; grid-template-columns: 32px minmax(0, 1fr); }
+  .shelf[data-density="icon"] .ico img { width: 32px; height: 32px; border-radius: 8px; }
   .foot { display: none; }
   /* the dialog: the choices two by two, 取消 up in the corner, so it all fits the little height */
-  .ask { padding: 14px 18px 12px; }
+  .ask { width: min(720px, calc(100vw - 32px)); padding: 14px 18px 12px; }
   .ask-opts { grid-template-columns: 1fr 1fr; gap: 8px; }
+  html[data-phone] #askOpts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .ask-why:empty { display: none; }
   .ask form { position: absolute; top: 14px; right: 18px; margin: 0; }
 }
-/* the same size with a mouse (a small or snapped desktop window), where the desk tools show: 製播's four two by two */
-@media (orientation: landscape) and (max-height: 500px) and (max-width: 1000px) and (pointer: fine) {
-  .shelf { --cols: 4; }
-  .g-video { grid-column: span 2; grid-template-columns: subgrid; }
-}
 
-/* two screens (Surface Duo, dual-screen phones, a folding phone spanned across its fold): the words and the drop
-   area on one screen, the tools on the other as lists, nothing on the hinge; the dialog and messages on the second
+/* two screens (Surface Duo, dual-screen phones, a folding phone spanned across its fold): the words and the drop bar
+   on one screen, the tools on the other as lists, nothing on the hinge; the dialog and messages on the second
    screen. (home.js turns the zoom off here: env() lengths aren't zoomed.) */
 @media (horizontal-viewport-segments: 2) {
-  .app { zoom: 1; max-width: none; padding-left: 0; padding-right: 0; min-height: 100dvh; }
+  .app { zoom: 1; max-width: none; padding-left: 0; padding-right: 0; min-height: 100dvh; height: auto !important; }
   .top, .foot { padding: 0 20px; }
   .foot { justify-content: flex-start; }
   .world {
-    grid-template-columns: calc(env(viewport-segment-right 0 0) - 40px) calc(100vw - env(viewport-segment-left 1 0) - 40px);
+    grid-template-columns: calc(env(viewport-segment-right 0 0) - 40px) calc(100vw - env(viewport-segment-left 1 0) - 40px); grid-template-rows: auto;
     column-gap: calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0) + 40px); padding: 0 20px; align-items: center;
   }
   .lead { grid-template-columns: 1fr; gap: 18px; }
-  .shelf, #photo .shelf { --cols: 1; gap: 10px; }
-  .group { grid-column: auto; grid-template-columns: 1fr; grid-template-rows: none; gap: 0; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; }
-  .g-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .tool { grid-template-rows: auto; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 9px 12px; border: 0; border-radius: 0; box-shadow: none; }
-  .tool .art, .word { display: none; }
-  .tool .ico { display: block; grid-column: 1; grid-row: 1; width: 38px; height: 38px; border-radius: 10px; }
+  .shelf-in { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0; }
+  .group { display: block; max-width: none; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; }
+  .g-label { padding: 9px 14px 1px; font-size: .875rem; color: var(--muted); }
+  .g-label::after { display: none; }
+  .tool { grid-template-rows: none; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 9px 12px; border: 0; border-radius: 0; box-shadow: none; }
+  .tool .art, .word { display: none !important; }
+  .ico { position: relative; left: auto; top: auto; grid-column: 1; grid-row: 1; }
+  .ico img { width: 38px; height: 38px; box-shadow: none; }
   .tool > .tool-text { grid-column: 2; grid-row: 1; padding: 0; }
   .tool-name { font-size: 1rem; }
-  .tool-desc { white-space: normal; font-size: .8rem; }
-  .go { grid-column: 3; grid-row: 1; align-self: center; margin: 0; width: 28px; height: 28px; }
+  .tool-desc { font-size: .875rem; }
+  .go { position: static; grid-column: 3; grid-row: 1; align-self: center; width: 28px; height: 28px; }
   .ask { margin: auto 20px auto calc(env(viewport-segment-left 1 0) + 20px); width: calc(env(viewport-segment-width 1 0) - 40px); }
   .ask-opts { grid-template-columns: 1fr; }
   .toast { left: calc(env(viewport-segment-left 1 0) + env(viewport-segment-width 1 0) / 2); }

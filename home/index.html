@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hant-TW">
+<html lang="zh-Hant-TW" data-world="all">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -19,14 +19,18 @@
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/fonts/noto-sans-tc.css">
 <link rel="stylesheet" href="assets/home.css">
+<script src="../shared/tools.js"></script>
 <script>
-  // which side opens, before anything is drawn: /photo, or 拍攝 when that's where this visitor was last
+  // before anything is drawn: which view (/photo is 拍攝, everything else 全部), whether this is a phone (no desk
+  // tools), and the zoom (home.js keeps the last two up to date)
   (function () {
-    var w = 'daily';
-    try { if (location.pathname === '/photo' || (location.pathname === '/' && localStorage.getItem('zt-world') === 'photo')) w = 'photo'; } catch (e) {}
-    document.documentElement.dataset.world = w;
-    // a big screen at 100 % gets the page larger (home.js keeps this up to date)
-    document.documentElement.style.setProperty('--z', (matchMedia('(horizontal-viewport-segments: 2)').matches ? 1 : matchMedia('(min-aspect-ratio: 21/10) and (min-width: 1900px)').matches ? Math.max(1, Math.min(innerWidth / 1900, innerHeight / 640, 2.6)) : Math.max(1, Math.min(innerWidth / 1420, innerHeight / 770, 2.6))).toFixed(3));
+    var d = document.documentElement;
+    d.dataset.world = location.pathname === '/photo' ? 'photo' : 'all';
+    d.classList.add('js');
+    try { if (window.ZT && matchMedia(ZT.PHONE).matches) d.setAttribute('data-phone', ''); } catch (e) {}
+    try { localStorage.removeItem('zt-world'); } catch (e) {}   // (the side used to be remembered; not any more)
+    // a big screen at 100 % gets the page larger
+    d.style.setProperty('--z', (matchMedia('(horizontal-viewport-segments: 2)').matches ? 1 : matchMedia('(min-aspect-ratio: 21/10) and (min-width: 1900px)').matches ? Math.max(1, Math.min(innerWidth / 1900, innerHeight / 640, 2.6)) : Math.max(1, Math.min(innerWidth / 1420, innerHeight / 770, 2.6))).toFixed(3));
   })();
 </script>
 </head>
@@ -34,41 +38,46 @@
 <div class="app">
   <header class="top">
     <a class="brand" id="brand" href="/" data-local="index.html"><img src="assets/logo.svg" alt="" width="40" height="40"><span class="brand-text"><span class="wordmark">ZhuyuanTools</span><span class="tagline">小小ㄉ工具箱</span></span></a>
-    <div class="switch" id="switch" role="tablist" aria-label="工具分類">
+    <div class="switch" id="switch" role="tablist" aria-label="顯示哪些工具">
       <span class="switch-thumb" aria-hidden="true"></span>
-      <button type="button" role="tab" id="tabDaily" data-world="daily" aria-controls="daily">
+      <button type="button" role="tab" id="tabAll" data-world="all" aria-controls="tools" aria-describedby="dAll">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>
-        <span>日常</span>
+        <span>全部</span>
       </button>
-      <button type="button" role="tab" id="tabPhoto" data-world="photo" aria-controls="photo">
+      <button type="button" role="tab" id="tabPhoto" data-world="photo" aria-controls="tools" aria-describedby="dPhoto">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.4-2h5l1.4 2h1.6A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.4" r="3.6"/></svg>
         <span>拍攝</span>
       </button>
+      <span hidden id="dAll">影片、PDF、頭貼、圖片、攝影</span><span hidden id="dPhoto">圖片、攝影</span>
     </div>
   </header>
 
   <main>
-    <!-- ============ 日常: video, PDFs, avatars ============ -->
-    <section class="world" id="daily" role="tabpanel" aria-labelledby="tabDaily">
+    <!-- one panel: 全部 shows every group, 拍攝 the photo ones (html[data-world]) -->
+    <section class="world" id="tools" role="tabpanel" aria-labelledby="tabAll">
       <div class="lead">
         <div class="lead-text">
-          <h1 class="in" style="--i:0"><span>工具在這裡，</span><span class="soft">檔案留在你的<span class="on-pc">電腦</span><span class="on-pad">平板</span><span class="on-phone">手機</span>。</span></h1>
-          <p class="sub in" style="--i:1"><span>影片、PDF、頭貼，</span><span>全在你的瀏覽器處理，不會上傳</span></p>
-          <p class="nums in" style="--i:2" hidden>已處理 <span class="n-c"><b data-stat="video.files">0</b> 部影片</span><span class="n-c"><b data-stat="pdf.files">0</b> 份 PDF</span><span class="n-c"><b data-stat="avatar.files">0</b> 個頭貼</span></p>
+          <h1 class="in v-all" style="--i:0"><span>工具在這裡，</span><span class="soft">檔案留在你的<span class="on-pc">電腦</span><span class="on-pad">平板</span><span class="on-phone">手機</span>。</span></h1>
+          <h1 class="in v-photo" style="--i:0"><span>拍完照，</span><span class="soft">剩下的交給這裡。</span></h1>
+          <p class="sub in v-all" style="--i:1"><span>全在你的瀏覽器處理，</span><span>不會上傳</span></p>
+          <p class="sub in v-photo" style="--i:1"><span><span class="desk-tool">挑選、</span>改名、轉檔、壓縮、看參數，</span><span>全在你的瀏覽器處理，不會上傳</span></p>
         </div>
-        <div class="drop in" style="--i:1" id="drop" data-zone="daily" role="button" tabindex="0" aria-label="選擇影片或 PDF，會帶你到對的工具">
-          <span class="stack" aria-hidden="true"><img src="assets/tool-video.svg" alt=""><img src="assets/tool-pdf.svg" alt=""></span>
-          <b class="drop-title"><span class="d-desk">把影片或 PDF 拖進這裡</span><span class="d-mob">選擇影片或 PDF</span></b>
-          <span class="drop-hint"><span class="d-desk">會帶你到對的工具・也可以直接拖到工具卡上</span><span class="d-mob">會帶你到對的工具</span></span>
-          <span class="drop-formats">MP4・MOV・MTS・PDF<span class="d-desk"><i class="sep">｜</i>拖進照片會轉到「拍攝」</span></span>
+        <div class="drop in" style="--i:1" id="drop" role="button" tabindex="0" aria-label="選擇檔案，會帶你到對的工具">
+          <span class="stack v-all" aria-hidden="true"><img src="assets/tool-video.svg" alt=""><img src="assets/tool-pdf.svg" alt=""><img src="assets/tool-image.svg" alt=""></span>
+          <span class="stack v-photo" aria-hidden="true"><img src="assets/tool-image.svg" alt=""><img src="assets/tool-exif.svg" alt=""><img class="desk-tool" src="assets/tool-pick.svg" alt=""></span>
+          <b class="drop-title"><span class="v-all"><span class="d-desk">把影片、PDF 或照片拖到這裡</span><span class="d-mob">選擇影片、PDF 或照片</span></span><span class="v-photo"><span class="d-desk">把照片<wbr>拖到這裡</span><span class="d-mob">選擇照片</span></span></b>
+          <span class="drop-hint"><span class="d-desk"><span class="v-all">會帶你到<wbr>對的工具</span><span class="v-photo">會問你<wbr>要做什麼</span>・也可以直接<wbr>拖到工具卡上</span><span class="d-mob"><span class="v-all">會帶你到<wbr>對的工具</span><span class="v-photo">一次選很多張</span></span></span>
+          <span class="drop-formats"><span class="v-all">MP4・MOV・MTS・PDF・JPG・HEIC・RAW</span><span class="v-photo">JPG・HEIC・RAW・ZIP・整個資料夾</span></span>
+          <span class="drop-btn" aria-hidden="true"><span class="v-all">選擇檔案</span><span class="v-photo">選擇照片</span></span>
         </div>
       </div>
 
-      <nav class="shelf" aria-label="日常工具">
-        <div class="group g-video" style="--n:4">
-          <h2 class="g-label in" style="--i:2">製播</h2>
+      <div class="shelf" id="shelf">
+      <nav class="shelf-in" aria-label="工具">
+        <section class="group" data-group="video" style="--n:4" aria-labelledby="g-video">
+          <h2 class="g-label in" style="--i:2" id="g-video">影片</h2>
           <a class="tool video in" style="--i:3" href="/video" data-local="../videotools/index.html" data-tool="video">
-            <img class="ico" src="/video/assets/logo.svg" alt="" width="40" height="40">
+            <span class="ico"><img src="/video/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="6" y="16" width="122" height="96" rx="12" class="page"/><path d="M18 21v8M34 21v8M50 21v8M66 21v8M82 21v8M98 21v8M114 21v8M18 99v8M34 99v8M50 99v8M66 99v8M82 99v8M98 99v8M114 99v8" class="holes"/><path d="M58 50v28l24-14z" class="play"/><rect x="27" y="122" width="80" height="30" rx="8" class="chip-bad"/><text x="67" y="142" class="chip-t">20 Mbps</text></g>
@@ -76,35 +85,11 @@
                 <g class="small"><rect x="194" y="32" width="96" height="74" rx="10" class="page"/><path d="M205 36v6M219 36v6M233 36v6M247 36v6M261 36v6M275 36v6M205 96v6M219 96v6M233 96v6M247 96v6M261 96v6M275 96v6" class="holes"/><path d="M235 58v20l17-10z" class="play"/><rect x="208" y="116" width="68" height="26" rx="7" class="chip-ok"/><text x="242" y="134" class="chip-t">12 Mbps</text><circle cx="286" cy="34" r="14" class="check-bg"/><path d="M279.5 34.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Video</u></span><b class="tool-name">影片碼率壓縮</b><span class="tool-desc">業務機素材<wbr>壓到指定碼率</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Video</u></span><b class="tool-name">影片碼率壓縮</b><span class="vh">，</span><span class="tool-desc">業務機素材<wbr>壓到指定碼率</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-          <a class="tool reel in desk-tool" style="--i:4" href="/cut" data-local="../cuttools/index.html" data-tool="cut">
-            <img class="ico" src="/cut/assets/logo.svg" alt="" width="40" height="40">
-            <span class="art" aria-hidden="true">
-              <svg viewBox="0 0 300 160">
-                <g><rect x="6" y="30" width="124" height="66" rx="10" class="page"/><rect x="50" y="31" width="36" height="64" class="seg"/><path d="M17 35v6M31 35v6M45 35v6M59 35v6M73 35v6M87 35v6M101 35v6M115 35v6M17 85v6M31 85v6M45 85v6M59 85v6M73 85v6M87 85v6M101 85v6M115 85v6" class="holes"/><path d="M50 18v90M86 18v90" class="cut"/><rect x="27" y="118" width="80" height="30" rx="8" class="chip-bad"/><text x="67" y="138" class="chip-t">3 分鐘</text></g>
-                <g class="arrow"><path d="M140 63h36"/><path d="M168 53l10 10-10 10"/></g>
-                <g class="small"><rect x="194" y="30" width="96" height="66" rx="10" class="page"/><path d="M205 34v6M219 34v6M233 34v6M247 34v6M261 34v6M275 34v6M205 86v6M219 86v6M233 86v6M247 86v6M261 86v6M275 86v6" class="holes"/><path d="M235 53v20l17-10z" class="play"/><rect x="208" y="112" width="68" height="26" rx="7" class="chip-ok"/><text x="242" y="130" class="chip-t">15 秒</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
-              </svg>
-            </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Cut</u></span><b class="tool-name">影片剪輯</b><span class="tool-desc">行車記錄器<wbr>片段剪出來</span></span>
-            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-          </a>
-          <a class="tool mai in desk-tool" style="--i:5" href="/maimai" data-local="../maimaitools/index.html" data-tool="maimai">
-            <img class="ico" src="/maimai/assets/logo.svg" alt="" width="40" height="40">
-            <span class="art" aria-hidden="true">
-              <svg viewBox="0 0 300 160">
-                <g><rect x="6" y="30" width="124" height="66" rx="10" class="page"/><rect x="20" y="31" width="24" height="64" class="seg"/><rect x="56" y="31" width="26" height="64" class="seg"/><rect x="94" y="31" width="24" height="64" class="seg"/><path d="M17 35v6M31 35v6M45 35v6M59 35v6M73 35v6M87 35v6M101 35v6M115 35v6M17 85v6M31 85v6M45 85v6M59 85v6M73 85v6M87 85v6M101 85v6M115 85v6" class="holes"/><rect x="27" y="118" width="80" height="30" rx="8" class="chip-bad"/><text x="67" y="138" class="chip-t">20 分鐘</text></g>
-                <g class="arrow"><path d="M140 63h36"/><path d="M168 53l10 10-10 10"/></g>
-                <g class="small"><rect x="194" y="30" width="96" height="66" rx="10" class="page"/><path d="M205 34v6M219 34v6M233 34v6M247 34v6M261 34v6M275 34v6M205 86v6M219 86v6M233 86v6M247 86v6M261 86v6M275 86v6" class="holes"/><path d="M235 53v20l17-10z" class="play"/><rect x="214" y="112" width="56" height="26" rx="7" class="chip-ok"/><text x="242" y="130" class="chip-t">3 首</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
-              </svg>
-            </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Maimai</u></span><b class="tool-name">maimai 剪輯</b><span class="tool-desc">毛片自動<wbr>剪成每首歌</span></span>
-            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-          </a>
-          <a class="tool conv in" style="--i:6" href="/convert" data-local="../convtools/index.html" data-tool="convert">
-            <img class="ico" src="/convert/assets/logo.svg" alt="" width="40" height="40">
+          <a class="tool conv in" style="--i:4" href="/convert" data-local="../convtools/index.html" data-tool="convert">
+            <span class="ico"><img src="/convert/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="6" y="16" width="122" height="96" rx="12" class="page"/><path d="M18 21v8M34 21v8M50 21v8M66 21v8M82 21v8M98 21v8M114 21v8M18 99v8M34 99v8M50 99v8M66 99v8M82 99v8M98 99v8M114 99v8" class="holes"/><path d="M58 50v28l24-14z" class="play"/><rect x="35" y="122" width="64" height="30" rx="8" class="chip-bad"/><text x="67" y="142" class="chip-t">MOV</text></g>
@@ -112,14 +97,38 @@
                 <g class="small"><rect x="194" y="32" width="96" height="74" rx="10" class="page"/><path d="M205 36v6M219 36v6M233 36v6M247 36v6M261 36v6M275 36v6M205 96v6M219 96v6M233 96v6M247 96v6M261 96v6M275 96v6" class="holes"/><path d="M235 58v20l17-10z" class="play"/><rect x="214" y="116" width="56" height="26" rx="7" class="chip-ok"/><text x="242" y="134" class="chip-t">MP4</text><circle cx="286" cy="34" r="14" class="check-bg"/><path d="M279.5 34.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Convert</u></span><b class="tool-name">影片轉檔</b><span class="tool-desc">轉成 MP4、<wbr>MP3、&#8288;GIF</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Convert</u></span><b class="tool-name">影片轉檔</b><span class="vh">，</span><span class="tool-desc">轉成 MP4、<wbr>MP3、&#8288;GIF</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-        </div>
-        <div class="group g-doc" style="--n:2">
-          <h2 class="g-label in" style="--i:2">文件</h2>
+          <a class="tool reel in desk-tool" style="--i:5" href="/cut" data-local="../cuttools/index.html" data-tool="cut">
+            <span class="ico"><img src="/cut/assets/logo.svg" alt="" width="40" height="40"></span>
+            <span class="art" aria-hidden="true">
+              <svg viewBox="0 0 300 160">
+                <g><rect x="6" y="30" width="124" height="66" rx="10" class="page"/><rect x="50" y="31" width="36" height="64" class="seg"/><path d="M17 35v6M31 35v6M45 35v6M59 35v6M73 35v6M87 35v6M101 35v6M115 35v6M17 85v6M31 85v6M45 85v6M59 85v6M73 85v6M87 85v6M101 85v6M115 85v6" class="holes"/><path d="M50 18v90M86 18v90" class="cut"/><rect x="27" y="118" width="80" height="30" rx="8" class="chip-bad"/><text x="67" y="138" class="chip-t">3 分鐘</text></g>
+                <g class="arrow"><path d="M140 63h36"/><path d="M168 53l10 10-10 10"/></g>
+                <g class="small"><rect x="194" y="30" width="96" height="66" rx="10" class="page"/><path d="M205 34v6M219 34v6M233 34v6M247 34v6M261 34v6M275 34v6M205 86v6M219 86v6M233 86v6M247 86v6M261 86v6M275 86v6" class="holes"/><path d="M235 53v20l17-10z" class="play"/><rect x="208" y="112" width="68" height="26" rx="7" class="chip-ok"/><text x="242" y="130" class="chip-t">15 秒</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
+              </svg>
+            </span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Cut</u></span><b class="tool-name">影片剪輯</b><span class="vh">，</span><span class="tool-desc">行車記錄器<wbr>片段剪出來</span></span>
+            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          </a>
+          <a class="tool mai in desk-tool" style="--i:6" href="/maimai" data-local="../maimaitools/index.html" data-tool="maimai">
+            <span class="ico"><img src="/maimai/assets/logo.svg" alt="" width="40" height="40"></span>
+            <span class="art" aria-hidden="true">
+              <svg viewBox="0 0 300 160">
+                <g><rect x="6" y="30" width="124" height="66" rx="10" class="page"/><rect x="20" y="31" width="24" height="64" class="seg"/><rect x="56" y="31" width="26" height="64" class="seg"/><rect x="94" y="31" width="24" height="64" class="seg"/><path d="M17 35v6M31 35v6M45 35v6M59 35v6M73 35v6M87 35v6M101 35v6M115 35v6M17 85v6M31 85v6M45 85v6M59 85v6M73 85v6M87 85v6M101 85v6M115 85v6" class="holes"/><rect x="27" y="118" width="80" height="30" rx="8" class="chip-bad"/><text x="67" y="138" class="chip-t">20 分鐘</text></g>
+                <g class="arrow"><path d="M140 63h36"/><path d="M168 53l10 10-10 10"/></g>
+                <g class="small"><rect x="194" y="30" width="96" height="66" rx="10" class="page"/><path d="M205 34v6M219 34v6M233 34v6M247 34v6M261 34v6M275 34v6M205 86v6M219 86v6M233 86v6M247 86v6M261 86v6M275 86v6" class="holes"/><path d="M235 53v20l17-10z" class="play"/><rect x="214" y="112" width="56" height="26" rx="7" class="chip-ok"/><text x="242" y="130" class="chip-t">3 首</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
+              </svg>
+            </span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Maimai</u></span><b class="tool-name">maimai 剪輯</b><span class="vh">，</span><span class="tool-desc">毛片自動<wbr>剪成每首歌</span></span>
+            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          </a>
+        </section>
+        <section class="group" data-group="pdf" style="--n:2" aria-labelledby="g-pdf">
+          <h2 class="g-label in" style="--i:2" id="g-pdf">PDF</h2>
           <a class="tool pdf in" style="--i:7" href="/pdf" data-local="../pdftools/local/index.html" data-tool="pdf">
-            <img class="ico" src="/pdf/assets/logo.svg" alt="" width="40" height="40">
+            <span class="ico"><img src="/pdf/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="16" y="6" width="104" height="128" rx="10" class="page"/><path d="M34 40h56M34 54h68M34 68h68M34 82h48" class="lines"/><rect x="28" y="96" width="80" height="30" rx="8" class="chip-bad"/><text x="68" y="116" class="chip-t">50 MB</text></g>
@@ -127,11 +136,11 @@
                 <g class="small"><rect x="196" y="28" width="80" height="104" rx="9" class="page"/><path d="M210 58h42M210 69h52M210 80h36" class="lines"/><rect x="204" y="96" width="64" height="26" rx="7" class="chip-ok"/><text x="236" y="114" class="chip-t">5 MB</text><circle cx="272" cy="30" r="14" class="check-bg"/><path d="M265.5 30.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>PDF</u></span><b class="tool-name">PDF 壓縮・拆分</b><span class="tool-desc">備審資料<wbr>壓到上限內</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>PDF</u></span><b class="tool-name">PDF 壓縮・拆分</b><span class="vh">，</span><span class="tool-desc">備審資料<wbr>壓到上限內</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
           <a class="tool mark in" style="--i:8" href="/watermark" data-local="../watermarktools/index.html" data-tool="watermark">
-            <img class="ico" src="/watermark/assets/logo.svg" alt="" width="40" height="40">
+            <span class="ico"><img src="/watermark/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="16" y="6" width="104" height="128" rx="10" class="page"/><path d="M34 40h56M34 54h68M34 68h68M34 82h48M34 96h60" class="lines"/></g>
@@ -139,14 +148,14 @@
                 <g class="small"><rect x="186" y="6" width="104" height="128" rx="10" class="page"/><path d="M204 40h56M204 54h68M204 68h68M204 82h48M204 96h60" class="lines"/><text x="238" y="84" class="stamp" transform="rotate(-28 238 72)">機密</text><circle cx="282" cy="18" r="14" class="check-bg"/><path d="M275.5 18.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Mark</u></span><b class="tool-name">PDF 浮水印</b><span class="tool-desc">蓋上機密、<wbr>草稿字樣</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Mark</u></span><b class="tool-name">PDF 浮水印</b><span class="vh">，</span><span class="tool-desc">蓋上機密、<wbr>草稿字樣</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-        </div>
-        <div class="group g-face" style="--n:2">
-          <h2 class="g-label in" style="--i:2">頭貼</h2>
+        </section>
+        <section class="group" data-group="face" style="--n:2" aria-labelledby="g-face">
+          <h2 class="g-label in" style="--i:2" id="g-face">頭貼</h2>
           <a class="tool avatar in" style="--i:9" href="/avatar" data-local="../avatartools/index.html" data-tool="avatar">
-            <img class="ico" src="/avatar/assets/logo.svg" alt="" width="40" height="40">
+            <span class="ico"><img src="/avatar/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="12" y="34" width="112" height="78" rx="12" class="page"/><path d="M16 42l52 38 52-38" class="fold"/><rect x="28" y="120" width="80" height="28" rx="8" class="chip-ok"/><text x="68" y="139" class="chip-t mono">@email</text></g>
@@ -154,11 +163,11 @@
                 <g class="small"><circle cx="240" cy="74" r="48" class="ring"/><circle cx="240" cy="62" r="15" class="play"/><path d="M209 106c6-15 17-23 31-23s25 8 31 23a48 48 0 0 1-62 0z" class="play"/><circle cx="280" cy="34" r="14" class="check-bg"/><path d="M273.5 34.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Avatar</u></span><b class="tool-name">Gravatar 頭貼查詢</b><span class="tool-desc">輸入 Email 拿到頭貼</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Avatar</u></span><b class="tool-name">Gravatar 頭貼查詢</b><span class="vh">，</span><span class="tool-desc">輸入 Email 拿到頭貼</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
           <a class="tool crop in" style="--i:10" href="/crop" data-local="../croptools/index.html" data-tool="crop">
-            <img class="ico" src="/crop/assets/logo.svg" alt="" width="40" height="40">
+            <span class="ico"><img src="/crop/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="8" y="14" width="124" height="96" rx="12" class="page"/><circle cx="70" cy="62" r="36" class="cut"/><circle cx="70" cy="52" r="12" class="play"/><path d="M46 86c5-12 14-18 24-18s19 6 24 18" class="play"/></g>
@@ -166,61 +175,14 @@
                 <g class="small"><circle cx="240" cy="64" r="44" class="ring"/><circle cx="240" cy="54" r="14" class="play"/><path d="M211 94c6-14 16-21 29-21s23 7 29 21a44 44 0 0 1-58 0z" class="play"/><circle cx="280" cy="26" r="14" class="check-bg"/><path d="M273.5 26.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Crop</u></span><b class="tool-name">頭貼裁切</b><span class="tool-desc">裁成圓形、<wbr>方形頭貼</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Crop</u></span><b class="tool-name">頭貼裁切</b><span class="vh">，</span><span class="tool-desc">裁成圓形、<wbr>方形頭貼</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-        </div>
-      </nav>
-    </section>
-
-    <!-- ============ 拍攝: the same page — the photo tools ============ -->
-    <section class="world" id="photo" role="tabpanel" aria-labelledby="tabPhoto">
-      <div class="lead">
-        <div class="lead-text">
-          <h1 class="in" style="--i:0"><span>拍完照，</span><span class="soft">剩下的交給這裡。</span></h1>
-          <p class="sub in" style="--i:1"><span><span class="desk-tool">挑選、</span>改名、轉檔、壓縮、看參數，</span><span>全在你的瀏覽器處理，不會上傳</span></p>
-          <p class="nums in" style="--i:2" hidden>已處理 <span class="n-c"><b data-stat="photo.files">0</b> 張照片</span></p>
-        </div>
-        <div class="drop in" style="--i:1" id="dropPhoto" data-zone="photo" role="button" tabindex="0" aria-label="選擇照片，再選要做什麼">
-          <span class="stack" aria-hidden="true"><img class="desk-tool" src="assets/tool-pick.svg" alt=""><img src="assets/tool-image.svg" alt=""><img src="assets/tool-exif.svg" alt=""></span>
-          <b class="drop-title"><span class="d-desk">把照片拖進這裡</span><span class="d-mob">選擇照片</span></b>
-          <span class="drop-hint"><span class="d-desk">會問你要做什麼・也可以直接拖到工具卡上</span><span class="d-mob">一次選很多張</span></span>
-          <span class="drop-formats">JPG・HEIC・RAW<i class="sep">｜</i>Google Drive 的 ZIP、整個資料夾也行</span>
-        </div>
-      </div>
-
-      <nav class="shelf" aria-label="拍攝工具">
-        <div class="group g-sort" style="--n:2">
-          <h2 class="g-label in" style="--i:2">整理</h2>
-          <a class="tool pick in desk-tool" style="--i:3" href="/pick" data-local="../picktools/index.html" data-tool="pick">
-            <img class="ico" src="/pick/assets/logo.svg" alt="" width="40" height="40">
-            <span class="art" aria-hidden="true">
-              <svg viewBox="0 0 300 160">
-                <g><rect x="14" y="26" width="98" height="72" rx="10" class="page" transform="rotate(-9 63 62)"/><rect x="22" y="28" width="98" height="72" rx="10" class="page" transform="rotate(6 71 64)"/><rect x="18" y="34" width="98" height="72" rx="10" class="page"/><circle cx="40" cy="55" r="8" class="sun"/><path d="M26 100l26-29 18 18 12-12 32 23z" class="play"/><rect x="27" y="120" width="80" height="30" rx="8" class="chip-n"/><text x="67" y="140" class="chip-t dark">3,214 張</text></g>
-                <g class="arrow"><path d="M138 70h36"/><path d="M166 60l10 10-10 10"/></g>
-                <g class="small"><rect x="194" y="30" width="94" height="72" rx="10" class="page"/><circle cx="216" cy="50" r="7" class="sun"/><path d="M202 96l24-27 16 16 11-11 33 22z" class="play"/><rect x="205" y="116" width="72" height="26" rx="7" class="chip-ok"/><text x="241" y="134" class="chip-t">留 412</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
-              </svg>
-            </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Pick</u></span><b class="tool-name">照片挑選</b><span class="tool-desc">幾千張<wbr>用鍵盤快速挑</span></span>
-            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-          </a>
-          <a class="tool rename in" style="--i:4" href="/rename" data-local="../renametools/index.html" data-tool="rename">
-            <img class="ico" src="/rename/assets/logo.svg" alt="" width="40" height="40">
-            <span class="art" aria-hidden="true">
-              <svg viewBox="0 0 300 160">
-                <g><rect x="6" y="16" width="124" height="32" rx="9" class="page"/><text x="68" y="37" class="name-t">IMG_4678.CR3</text><path class="tbar" d="M33 32H103"/><rect x="6" y="62" width="124" height="32" rx="9" class="page"/><text x="68" y="83" class="name-t">IMG_4679.CR3</text><path class="tbar" d="M33 78H103"/><rect x="6" y="108" width="124" height="32" rx="9" class="page"/><text x="68" y="129" class="name-t">IMG_4680.CR3</text><path class="tbar" d="M33 124H103"/></g>
-                <g class="arrow"><path d="M142 78h30"/><path d="M164 68l10 10-10 10"/></g>
-                <g class="small"><rect x="184" y="16" width="108" height="32" rx="9" class="page"/><text x="238" y="37" class="name-t"><tspan class="acc">竺原</tspan>-4678</text><path class="tbar" d="M208 32H268"/><rect x="184" y="62" width="108" height="32" rx="9" class="page"/><text x="238" y="83" class="name-t"><tspan class="acc">竺原</tspan>-4679</text><path class="tbar" d="M208 78H268"/><rect x="184" y="108" width="108" height="32" rx="9" class="page"/><text x="238" y="129" class="name-t"><tspan class="acc">竺原</tspan>-4680</text><path class="tbar" d="M208 124H268"/><circle cx="284" cy="18" r="14" class="check-bg"/><path d="M277.5 18.5l4.5 4.5 8-9" class="check"/></g>
-              </svg>
-            </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Rename</u></span><b class="tool-name">照片改名稱</b><span class="tool-desc">IMG_4678 →&nbsp;竺原-4678</span></span>
-            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-          </a>
-        </div>
-        <div class="group g-out" style="--n:2">
-          <h2 class="g-label in" style="--i:2">轉檔・壓縮</h2>
-          <a class="tool fmt in" style="--i:5" href="/format" data-local="../formattools/index.html" data-tool="format">
-            <img class="ico" src="/format/assets/logo.svg" alt="" width="40" height="40">
+        </section>
+        <section class="group" data-group="image" data-photo style="--n:2" aria-labelledby="g-image">
+          <h2 class="g-label in" style="--i:2" id="g-image">圖片</h2>
+          <a class="tool fmt in" style="--i:11" href="/format" data-local="../formattools/index.html" data-tool="format">
+            <span class="ico"><img src="/format/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="8" y="14" width="124" height="96" rx="12" class="page"/><circle cx="38" cy="42" r="10" class="sun"/><path d="M18 102l34-38 22 22 16-16 34 32z" class="play"/><rect x="35" y="120" width="70" height="30" rx="8" class="chip-bad"/><text x="70" y="140" class="chip-t">HEIC</text></g>
@@ -228,11 +190,11 @@
                 <g class="small"><rect x="196" y="30" width="94" height="72" rx="10" class="page"/><circle cx="218" cy="50" r="7" class="sun"/><path d="M204 96l24-27 16 16 11-11 27 22z" class="play"/><rect x="215" y="114" width="56" height="26" rx="7" class="chip-ok"/><text x="243" y="132" class="chip-t">JPG</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Format</u></span><b class="tool-name">圖片轉檔</b><span class="tool-desc">HEIC 轉 JPG、<wbr>PNG、&#8288;WebP</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Format</u></span><b class="tool-name">圖片轉檔</b><span class="vh">，</span><span class="tool-desc">HEIC 轉 JPG、<wbr>PNG、&#8288;WebP</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-          <a class="tool image in" style="--i:6" href="/image" data-local="../imagetools/index.html" data-tool="image">
-            <img class="ico" src="/image/assets/logo.svg" alt="" width="40" height="40">
+          <a class="tool image in" style="--i:12" href="/image" data-local="../imagetools/index.html" data-tool="image">
+            <span class="ico"><img src="/image/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="8" y="14" width="124" height="96" rx="12" class="page"/><circle cx="38" cy="42" r="10" class="sun"/><path d="M18 102l34-38 22 22 16-16 34 32z" class="play"/><rect x="30" y="120" width="80" height="30" rx="8" class="chip-bad"/><text x="70" y="140" class="chip-t">13 MB</text></g>
@@ -240,14 +202,38 @@
                 <g class="small"><rect x="196" y="30" width="94" height="72" rx="10" class="page"/><circle cx="218" cy="50" r="7" class="sun"/><path d="M204 96l24-27 16 16 11-11 27 22z" class="play"/><rect x="207" y="114" width="72" height="26" rx="7" class="chip-ok"/><text x="243" y="132" class="chip-t">9.8 MB</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Image</u></span><b class="tool-name">圖片壓縮</b><span class="tool-desc">照片太大？<wbr>壓到上限內</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Image</u></span><b class="tool-name">圖片壓縮</b><span class="vh">，</span><span class="tool-desc">照片太大？<wbr>壓到上限內</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-        </div>
-        <div class="group g-meta" style="--n:1">
-          <h2 class="g-label in" style="--i:2">參數</h2>
-          <a class="tool exif in" style="--i:7" href="/exif" data-local="../exiftools/index.html" data-tool="exif">
-            <img class="ico" src="/exif/assets/logo.svg" alt="" width="40" height="40">
+        </section>
+        <section class="group" data-group="shoot" data-photo style="--n:3" aria-labelledby="g-shoot">
+          <h2 class="g-label in" style="--i:2" id="g-shoot">攝影</h2>
+          <a class="tool pick in desk-tool" style="--i:13" href="/pick" data-local="../picktools/index.html" data-tool="pick">
+            <span class="ico"><img src="/pick/assets/logo.svg" alt="" width="40" height="40"></span>
+            <span class="art" aria-hidden="true">
+              <svg viewBox="0 0 300 160">
+                <g><rect x="14" y="26" width="98" height="72" rx="10" class="page" transform="rotate(-9 63 62)"/><rect x="22" y="28" width="98" height="72" rx="10" class="page" transform="rotate(6 71 64)"/><rect x="18" y="34" width="98" height="72" rx="10" class="page"/><circle cx="40" cy="55" r="8" class="sun"/><path d="M26 100l26-29 18 18 12-12 32 23z" class="play"/><rect x="27" y="120" width="80" height="30" rx="8" class="chip-n"/><text x="67" y="140" class="chip-t dark">3,214 張</text></g>
+                <g class="arrow"><path d="M138 70h36"/><path d="M166 60l10 10-10 10"/></g>
+                <g class="small"><rect x="194" y="30" width="94" height="72" rx="10" class="page"/><circle cx="216" cy="50" r="7" class="sun"/><path d="M202 96l24-27 16 16 11-11 33 22z" class="play"/><rect x="205" y="116" width="72" height="26" rx="7" class="chip-ok"/><text x="241" y="134" class="chip-t">留 412</text><circle cx="286" cy="32" r="14" class="check-bg"/><path d="M279.5 32.5l4.5 4.5 8-9" class="check"/></g>
+              </svg>
+            </span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Pick</u></span><b class="tool-name">照片挑選</b><span class="vh">，</span><span class="tool-desc">幾千張<wbr>用鍵盤快速挑</span></span>
+            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          </a>
+          <a class="tool rename in" style="--i:14" href="/rename" data-local="../renametools/index.html" data-tool="rename">
+            <span class="ico"><img src="/rename/assets/logo.svg" alt="" width="40" height="40"></span>
+            <span class="art" aria-hidden="true">
+              <svg viewBox="0 0 300 160">
+                <g><rect x="6" y="16" width="124" height="32" rx="9" class="page"/><text x="68" y="37" class="name-t">IMG_4678.CR3</text><path class="tbar" d="M33 32H103"/><rect x="6" y="62" width="124" height="32" rx="9" class="page"/><text x="68" y="83" class="name-t">IMG_4679.CR3</text><path class="tbar" d="M33 78H103"/><rect x="6" y="108" width="124" height="32" rx="9" class="page"/><text x="68" y="129" class="name-t">IMG_4680.CR3</text><path class="tbar" d="M33 124H103"/></g>
+                <g class="arrow"><path d="M142 78h30"/><path d="M164 68l10 10-10 10"/></g>
+                <g class="small"><rect x="184" y="16" width="108" height="32" rx="9" class="page"/><text x="238" y="37" class="name-t"><tspan class="acc">竺原</tspan>-4678</text><path class="tbar" d="M208 32H268"/><rect x="184" y="62" width="108" height="32" rx="9" class="page"/><text x="238" y="83" class="name-t"><tspan class="acc">竺原</tspan>-4679</text><path class="tbar" d="M208 78H268"/><rect x="184" y="108" width="108" height="32" rx="9" class="page"/><text x="238" y="129" class="name-t"><tspan class="acc">竺原</tspan>-4680</text><path class="tbar" d="M208 124H268"/><circle cx="284" cy="18" r="14" class="check-bg"/><path d="M277.5 18.5l4.5 4.5 8-9" class="check"/></g>
+              </svg>
+            </span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Rename</u></span><b class="tool-name">照片改名稱</b><span class="vh">，</span><span class="tool-desc">IMG_4678 →&nbsp;竺原-4678</span></span>
+            <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          </a>
+          <a class="tool exif in" style="--i:15" href="/exif" data-local="../exiftools/index.html" data-tool="exif">
+            <span class="ico"><img src="/exif/assets/logo.svg" alt="" width="40" height="40"></span>
             <span class="art" aria-hidden="true">
               <svg viewBox="0 0 300 160">
                 <g><rect x="8" y="14" width="124" height="96" rx="12" class="page"/><circle cx="38" cy="42" r="10" class="sun"/><path d="M18 102l34-38 22 22 16-16 34 32z" class="play"/><rect x="26" y="120" width="88" height="30" rx="8" class="chip-n"/><text x="70" y="140" class="chip-t mono">IMG.CR3</text></g>
@@ -255,35 +241,40 @@
                 <g class="small"><rect x="186" y="24" width="100" height="30" rx="8" class="chip-ok b"/><text x="236" y="44" class="chip-t">f/2.8</text><path class="tbar" d="M211 39H261"/><rect x="186" y="64" width="100" height="30" rx="8" class="chip-ok b"/><text x="236" y="84" class="chip-t">1/250 s</text><path class="tbar" d="M211 79H261"/><rect x="186" y="104" width="100" height="30" rx="8" class="chip-ok b"/><text x="236" y="124" class="chip-t">ISO 400</text><path class="tbar" d="M211 119H261"/><circle cx="284" cy="24" r="14" class="check-bg"/><path d="M277.5 24.5l4.5 4.5 8-9" class="check"/></g>
               </svg>
             </span>
-            <span class="tool-text"><span class="word">Zhuyuan<i>Love</i><u>Exif</u></span><b class="tool-name">照片參數查看</b><span class="tool-desc">焦距、光圈、<wbr>快門一次看</span></span>
+            <span class="tool-text"><span class="word" aria-hidden="true">Zhuyuan<i>Love</i><u>Exif</u></span><b class="tool-name">照片參數查看</b><span class="vh">，</span><span class="tool-desc">焦距、光圈、<wbr>快門一次看</span></span>
             <span class="go" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
           </a>
-        </div>
+        </section>
       </nav>
+      </div>
     </section>
   </main>
 
-  <footer class="foot"><span>建議使用最新版 Chrome 或 Edge</span><span>網站只記錄處理的數量，不記錄檔名或內容</span></footer>
+  <footer class="foot">
+    <span class="foot-tip">建議使用最新版 Chrome 或 Edge</span>
+    <span class="foot-r"><span class="nums" hidden>已處理 <span class="n-c"><b data-stat="video">0</b> 部影片</span><span class="n-c"><b data-stat="pdf">0</b> 份 PDF</span><span class="n-c"><b data-stat="avatar">0</b> 個頭貼</span><span class="n-c n-photo"><b data-stat="photo">0</b> 張照片</span><i class="sep">｜</i></span><span>網站只記錄處理的數量，不記錄檔名或內容</span></span>
+  </footer>
 </div>
 
 <input type="file" id="pick" class="file-in" multiple accept="video/*,.mp4,.mov,.m4v,.mts,.m2ts,.ts,.mkv,.webm,.mxf,application/pdf,.pdf,image/*,.heic,.heif,.dng,.cr3,.cr2,.nef,.nrw,.arw,.raf,.orf,.rw2,.pef,.srw,.3fr,.iiq,.zip,application/zip" tabindex="-1" aria-hidden="true">
 
-<!-- photos (or videos) in: which tool -->
+<!-- photos (or videos) in: which tool (the key numbers are set when it opens: the ones this device shows, from 1) -->
 <dialog class="ask" id="ask" aria-labelledby="askT">
   <p class="ask-n" id="askN"></p>
   <h2 id="askT">要做什麼？</h2>
   <div class="ask-opts" id="askOptsV" hidden>
-    <button type="button" class="opt reel desk-tool" data-tool="cut"><kbd>1</kbd><b>剪片段</b><span>剪下要的部分，接起來存成 MP4</span></button>
-    <button type="button" class="opt video" data-tool="video"><kbd>2</kbd><b>壓縮</b><span>整部壓到指定碼率</span></button>
-    <button type="button" class="opt conv" data-tool="convert"><kbd>3</kbd><b>轉檔</b><span>轉成 MP4、MP3、GIF</span></button>
-    <button type="button" class="opt mai desk-tool" data-tool="maimai"><kbd>4</kbd><b>maimai 剪輯</b><span>整段毛片剪成每首歌</span></button>
+    <button type="button" class="opt reel desk-tool" data-tool="cut"><kbd>1</kbd><b><img src="/cut/assets/logo.svg" alt="">剪片段</b><span>剪下要的部分，接起來存成 MP4</span></button>
+    <button type="button" class="opt video" data-tool="video"><kbd>2</kbd><b><img src="/video/assets/logo.svg" alt="">壓縮</b><span>整部壓到指定碼率</span></button>
+    <button type="button" class="opt conv" data-tool="convert"><kbd>3</kbd><b><img src="/convert/assets/logo.svg" alt="">轉檔</b><span>轉成 MP4、MP3、GIF</span></button>
+    <button type="button" class="opt mai desk-tool" data-tool="maimai"><kbd>4</kbd><b><img src="/maimai/assets/logo.svg" alt="">maimai 剪輯</b><span>整段毛片剪成每首歌</span></button>
   </div>
   <div class="ask-opts" id="askOpts">
-    <button type="button" class="opt pick desk-tool" data-tool="pick"><kbd>1</kbd><b>挑照片</b><span>留下好的，存成資料夾</span></button>
-    <button type="button" class="opt rename" data-tool="rename"><kbd>2</kbd><b>改名稱</b><span>IMG_4678 → 竺原-4678</span></button>
-    <button type="button" class="opt fmt" data-tool="format"><kbd>3</kbd><b>轉檔</b><span>HEIC 轉 JPG、PNG、WebP</span></button>
-    <button type="button" class="opt image" data-tool="image"><kbd>4</kbd><b>壓縮</b><span>壓到指定大小以內</span></button>
-    <button type="button" class="opt exif" data-tool="exif"><kbd>5</kbd><b>看參數</b><span>光圈、快門、ISO、鏡頭</span></button>
+    <button type="button" class="opt pick desk-tool" data-tool="pick"><kbd>1</kbd><b><img src="/pick/assets/logo.svg" alt="">挑照片</b><span>留下好的，存成資料夾</span></button>
+    <button type="button" class="opt rename" data-tool="rename"><kbd>2</kbd><b><img src="/rename/assets/logo.svg" alt="">改名稱</b><span>IMG_4678 → 竺原-4678</span></button>
+    <button type="button" class="opt fmt" data-tool="format"><kbd>3</kbd><b><img src="/format/assets/logo.svg" alt="">轉檔</b><span>HEIC 轉 JPG、PNG、WebP</span></button>
+    <button type="button" class="opt image" data-tool="image"><kbd>4</kbd><b><img src="/image/assets/logo.svg" alt="">壓縮</b><span>壓到指定大小以內</span></button>
+    <button type="button" class="opt exif" data-tool="exif"><kbd>5</kbd><b><img src="/exif/assets/logo.svg" alt="">看參數</b><span>光圈、快門、ISO、鏡頭</span></button>
+    <button type="button" class="opt crop" data-tool="crop"><kbd>6</kbd><b><img src="/crop/assets/logo.svg" alt="">裁頭貼</b><span>裁成圓形、方形頭貼</span></button>
   </div>
   <p class="ask-why" id="askWhy"></p>
   <form method="dialog"><button class="ask-x" value="cancel">取消</button></form>
