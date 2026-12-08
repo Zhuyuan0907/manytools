@@ -20,7 +20,9 @@
    The sound, in a worker of its own when workers can start workers (so it runs beside the picture), decoded in up to 4
    parts side by side: the decodable audio track mixed to mono, resampled to 16 kHz (windowed sinc), a 512-point Hann
    FFT of the middle 32 ms of every 40 ms (frame m covers [m/25, (m+1)/25) s), 24 triangular mel bands 80–7600 Hz.
-   Features f (see the spec): { duration, times, video: { chg, luma, sat, white, dw, dh, desc } | null,
+   And on each sample drawn about 640 px across, whether the play screen's ring is in it (MaiScreen.ringScore, screen.js:
+     ring 0…1; NaN when not looked at) — the plain sign of play whatever the camera does.
+   Features f (see the spec): { duration, times, video: { chg, luma, sat, white, dw, dh, desc, ring } | null,
    audio: { hz, n, rms, flux, hf, mel } | null, keyTimes, bytes }. mel is quantised as q = 2·(dB + 100) (0.5 dB steps,
    −100..+27.5 dB; a full-scale sine peaks near +19 dB), rms in dB (−100 = silence), flux and hf in dB summed over bands.
    20 minutes of 1080p30 take ~25 s in Chromium here (picture and sound side by side), 50 s in Firefox, 22 s in WebKit. */
@@ -41,6 +43,8 @@ importScripts('/video/lib/mediabunny.min.js');
     if (d.cancel) { stop = true; if (helper) helper.cancel(); return; }
     if (!d.file || busy) return;
     busy = true;
+    // (screen.js at the version the page was given; without it, no ring)
+    if (d.screen && !self.MaiScreen) { try { importScripts(d.screen); } catch {} }
     run(d.file).catch((err) => {
       const canceled = !!(err && err.canceled);
       self.postMessage({ type: 'error', message: canceled ? 'canceled' : msg(err), canceled });
@@ -134,7 +138,7 @@ importScripts('/video/lib/mediabunny.min.js');
       const times = video ? video.times : new Float64Array(0);
       const f = { duration, times, video: video ? video.v : null, audio, keyTimes: Float64Array.from(keys), bytes };
       const tr = [times.buffer, f.keyTimes.buffer, bytes.buffer];
-      if (f.video) for (const k of ['chg', 'luma', 'sat', 'white', 'desc']) tr.push(f.video[k].buffer);
+      if (f.video) for (const k of ['chg', 'luma', 'sat', 'white', 'desc', 'ring']) tr.push(f.video[k].buffer);
       if (audio) for (const k of ['rms', 'flux', 'hf', 'mel']) tr.push(audio[k].buffer);
       self.postMessage({ type: 'done', f }, tr);
     } finally {
@@ -198,7 +202,7 @@ importScripts('/video/lib/mediabunny.min.js');
 
     // what's kept per sample (at most one per planned time; a change of plan may add a few)
     const times = new Float64Array(CAP), chg = new Float32Array(CAP), luma = new Float32Array(CAP);
-    const sat = new Float32Array(CAP), white = new Float32Array(CAP), desc = new Int8Array(CAP * DN * 3);
+    const sat = new Float32Array(CAP), white = new Float32Array(CAP), desc = new Int8Array(CAP * DN * 3), ring = new Float32Array(CAP).fill(NaN);
     let n = 0;
     const mx = areaMap(CW, GW), my = areaMap(CH, GH), tx = areaMap(CW, TW), ty = areaMap(CH, TH);
     const rowY = new Float32Array(GW), rowB = new Float32Array(GW), rowR = new Float32Array(GW);
@@ -214,9 +218,10 @@ importScripts('/video/lib/mediabunny.min.js');
       batch = null; bN = 0;
     };
 
-    // one sample's pixels (RGBA, CW×CH) at time t, in time order
-    function take(px, t) {
+    // one sample's pixels (RGBA, CW×CH) at time t, in time order; big: the same frame about 640 px across, for the ring
+    function take(px, t, big) {
       if ((n && t <= times[n - 1] + 1e-6) || n >= CAP) return; // the same frame again
+      if (big && self.MaiScreen) { try { ring[n] = self.MaiScreen.ringScore(big).score; } catch { ring[n] = NaN; } }
       gY.fill(0); gB.fill(0); gR.fill(0); tAcc.fill(0);
       let sy = 0, ss = 0, sw = 0;
       for (let y = 0; y < CH; y++) {
@@ -318,7 +323,7 @@ importScripts('/video/lib/mediabunny.min.js');
       times: times.slice(0, n),
       v: {
         chg: chg.slice(0, n), luma: luma.slice(0, n), sat: sat.slice(0, n), white: white.slice(0, n),
-        dw: DW, dh: DH, desc: desc.slice(0, n * DN * 3),
+        dw: DW, dh: DH, desc: desc.slice(0, n * DN * 3), ring: ring.slice(0, n),
       },
     };
   }
@@ -332,6 +337,9 @@ importScripts('/video/lib/mediabunny.min.js');
     if (!cfg || typeof VideoDecoder === 'undefined') return plan;
     const sink = new MB.EncodedPacketSink(track);
     const cv = new OffscreenCanvas(CW, CH), cx = cv.getContext('2d');
+    // (the ring's rendition: 640 px across, the frame's shape)
+    const BW = self.MaiScreen ? (CW >= CH ? 640 : Math.round((640 * CW) / CH)) : 0, BH = self.MaiScreen ? (CW >= CH ? Math.round((640 * CH) / CW) : 640) : 0;
+    const bv = BW ? new OffscreenCanvas(BW, BH) : null, bx = bv ? bv.getContext('2d', { willReadFrequently: true }) : null;
     const fed = new Map(), pending = new Map();
     let order = 0, nextOut = 0, failed = null, last = -Infinity;
     const drain = (all) => {
@@ -342,7 +350,7 @@ importScripts('/video/lib/mediabunny.min.js');
         }
         const s = pending.get(nextOut);
         pending.delete(nextOut++);
-        take(s.px, s.t);
+        take(s.px, s.t, s.big);
       }
     };
     const dec = new VideoDecoder({
@@ -354,8 +362,10 @@ importScripts('/video/lib/mediabunny.min.js');
           const s = new MB.VideoSample(frame, { rotation: rot, flip });
           cx.clearRect(0, 0, CW, CH);
           s.draw(cx, 0, 0, CW, CH);
+          let big = null;
+          if (bx) { bx.clearRect(0, 0, BW, BH); s.draw(bx, 0, 0, BW, BH); big = { data: bx.getImageData(0, 0, BW, BH).data, width: BW, height: BH }; }
           s.close();
-          pending.set(k.i, { px: cx.getImageData(0, 0, CW, CH).data, t: k.t });
+          pending.set(k.i, { px: cx.getImageData(0, 0, CW, CH).data, t: k.t, big });
           drain(false);
         } catch (e) { failed = failed || e; } finally { try { frame.close(); } catch {} }
       },
@@ -400,11 +410,17 @@ importScripts('/video/lib/mediabunny.min.js');
   // frames at the given times through Mediabunny's CanvasSink (the frame showing at each time; decodes every frame
   // from the key frame before it — the slow way, for files whose key frames are far apart)
   async function viaSink(track, times, CW, CH, take) {
-    const sink = new MB.CanvasSink(track, { width: CW, height: CH, fit: 'fill', poolSize: 1 });
+    // (with the ring looked for: drawn 640 px across, and that made small for the rest)
+    const big = !!self.MaiScreen, BW = big ? (CW >= CH ? 640 : Math.round((640 * CW) / CH)) : CW, BH = big ? (CW >= CH ? Math.round((640 * CH) / CW) : 640) : CH;
+    const sink = new MB.CanvasSink(track, { width: BW, height: BH, fit: 'fill', poolSize: 1 });
+    const sm = big ? new OffscreenCanvas(CW, CH) : null, sx = sm ? sm.getContext('2d') : null;
     for await (const w of sink.canvasesAtTimestamps(times)) {
       check();
       if (!w) continue;
-      take(w.canvas.getContext('2d').getImageData(0, 0, CW, CH).data, w.timestamp);
+      const g = w.canvas.getContext('2d');
+      if (!big) { take(g.getImageData(0, 0, CW, CH).data, w.timestamp); continue; }
+      sx.drawImage(w.canvas, 0, 0, CW, CH);
+      take(sx.getImageData(0, 0, CW, CH).data, w.timestamp, { data: g.getImageData(0, 0, BW, BH).data, width: BW, height: BH });
     }
   }
 

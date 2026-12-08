@@ -1,7 +1,8 @@
 /* maimai 剪輯's song finder: the features analyze.js measured (the picture about once a second, the sound 25 times a
    second) → where each song is in the recording, the events around it, and a proposed clip for each. Pure JS: works
    in a page, a worker and Node, needs nothing else. All times are seconds of the recording.
-     MaiDetect.detect(f, opts?) → { heat, songs: [{ start, end, ev: { T0, P0, P1, R0, R1 }, k, sure, flags }], snaps }
+     MaiDetect.detect(f, opts?) → { heat, songs: [{ start, end, ev: { T0, P0, P1, R0, R1 }, k, sure, flags, play }], snaps }
+       (play: { cut, end } — where the play itself is)
      MaiDetect.ruleFrom(song, 'start'|'end', value) → { ref, d }       (a dragged edge as an offset from an event)
      MaiDetect.place(song, { s, e }, { min, max }) → { start, end }   (that offset applied to another song)
      MaiDetect.DEFAULTS                                                 (every constant below; opts overrides them)
@@ -15,6 +16,11 @@
    3. Play/gap segmentation by an explicit-duration Viterbi with the real song-length distribution (1,711 maimai songs
       from RemyWiki, +2 s, smoothed ±4 s): normal 55–190 s, long songs 238–280 s (flag 'long'), track-skipped 10–55 s
       (flag 'short'); gaps ≥ 15 s; a segment touching the file's start or end may be shorter (cut off).
+   4a. The ring (when analyze.js looked for it): the play screen's white judgement ring with its 8 dots, found in each
+      sample drawn 640 px across (MaiScreen.ringScore) — the plain sign of play, whatever the camera does (a phone on a
+      stand, a stream's camera walked around). Where it's seen are the plays (stretches 9 s apart joined, ≥ 20 s), and
+      the labels the screen's cells are learnt from; without cells (a moving camera) the edges follow the game's usual
+      timing. Without the ring (an old saved analysis, a browser that couldn't draw it), the screen stage below.
    4. The screen (screenStage; tuned on a real iPhone recording, side view, HEVC HDR 60 fps, checked by eye): the
       layout cells whose brightness differs most between the segmentation's play and other seconds are where the
       screen is (on a real game the play screen is dark, every menu, the title and the result bright). Over them each
@@ -156,6 +162,12 @@ const MaiDetect = (() => {
     scrR1Max: 90, // (R1 within R0 + 90 and before the next song's title)
     scrPad: 0.3, // the clip starts this much before the last sample before T0 (a title may fade in: the biggest change
     //              is then the sample after it began)
+    // by the play screen's ring (analyze.js's ring score): seen ≥ ringOn is play; plays need ringMin such samples in
+    // the recording; a stretch of ring counts from its first sample (the arms hide it often), stretches up to ringBridge
+    // s apart are one play, at least ringMinRun s long; the screen's cells are learnt from ring samples against those
+    // with no ring for ringOut s around them. Without cells (a moving camera), the game's usual timing: the track start
+    // screen ringT0 s before the play, the result ringR0 s after it, shown ringR1 s
+    ringOn: 0.5, ringMin: 10, ringCore: 0, ringBridge: 9, ringMinRun: 20, ringOut: 6, ringT0: 5.5, ringR0: 2.6, ringR1: 9,
     mapEvents: 2, // the screen map needs this many sure events…
     mapShare: 0.15, // …and keeps this share of the layout cells (those that change most at them)
     // the default clip (seconds)
@@ -578,13 +590,26 @@ const MaiDetect = (() => {
   // screen isn't clear enough to trust.
   function screenStage(f, segs, D) {
     const v = f.video, times = f.times, N = times.length;
-    if (!v || N < 20 || !segs.length) return null;
+    if (!v || N < 20) return null;
+    // the play screen's ring (analyze.js, when it looked): where it's seen is play, whatever the camera does — the
+    // labels to learn the screen's cells from, and the plays themselves
+    const R = v.ring && v.ring.length >= N ? v.ring : null;
+    let nRing = 0;
+    if (R) for (let i = 0; i < N; i++) if (R[i] >= D.ringOn) nRing++;
+    const byRing = nRing >= D.ringMin;
+    if (!byRing && !segs.length) return null;
     const NC = v.dw * v.dh, L = NC * 3, desc = v.desc;
     const lab = new Int8Array(N);
-    for (let i = 0; i < N; i++) {
-      const t = times[i];
-      if (segs.some((s) => t >= s.a + D.scrIn && t <= s.b - D.scrIn)) lab[i] = 1;
-      else if (!segs.some((s) => t > s.a - D.scrOut && t < s.b + D.scrOut)) lab[i] = -1;
+    if (byRing) {
+      // play: the ring seen; other: no ring for ringOut s either side
+      const near = (i) => { const [i0, i1] = samplesIn(times, times[i] - D.ringOut, times[i] + D.ringOut); for (let k = i0; k <= i1; k++) if (R[k] >= D.ringOn) return true; return false; };
+      for (let i = 0; i < N; i++) lab[i] = R[i] >= D.ringOn ? 1 : near(i) ? 0 : -1;
+    } else {
+      for (let i = 0; i < N; i++) {
+        const t = times[i];
+        if (segs.some((s) => t >= s.a + D.scrIn && t <= s.b - D.scrIn)) lab[i] = 1;
+        else if (!segs.some((s) => t > s.a - D.scrOut && t < s.b + D.scrOut)) lab[i] = -1;
+      }
     }
     let np = 0, no = 0;
     for (let i = 0; i < N; i++) if (lab[i] > 0) np++; else if (lab[i] < 0) no++;
@@ -599,40 +624,44 @@ const MaiDetect = (() => {
       const mp = sp / np, mo = so / no, vp = qp / np - mp * mp, vo = qo / no - mo * mo;
       cd[c] = (mp - mo) / Math.sqrt(Math.max(0, (vp + vo) / 2) + 1);
     }
-    const cells = Array.from({ length: NC }, (_, c) => c).filter((c) => Math.abs(cd[c]) >= D.scrD)
+    let cells = Array.from({ length: NC }, (_, c) => c).filter((c) => Math.abs(cd[c]) >= D.scrD)
       .sort((x, y) => Math.abs(cd[y]) - Math.abs(cd[x])).slice(0, Math.max(D.scrMinCells, Math.round(NC * D.scrShare)));
-    if (cells.length < D.scrMinCells) return null;
+    // (by the ring, the plays don't need the cells — a camera that moves has none to learn — only the edges around
+    // them do, and those fall back on the game's usual timing)
+    if (cells.length < D.scrMinCells) { if (!byRing) return null; cells = []; }
     // play-likeness: the cells' brightness, each turned so that play is up
     const like = new Float64Array(N);
     for (let i = 0; i < N; i++) {
       let x = 0;
       for (const c of cells) x += Math.sign(cd[c]) * desc[i * L + c * 3];
-      like[i] = x / cells.length;
+      like[i] = cells.length ? x / cells.length : 0;
     }
     const P = [], O = [];
     for (let i = 0; i < N; i++) if (lab[i] > 0) P.push(like[i]); else if (lab[i] < 0) O.push(like[i]);
     const mp = median(P), mo = median(O), so = median(O.map((x) => Math.abs(x - mo))) * 1.4826 || 1;
-    if (!((mp - mo) / so >= D.scrSep)) return null;
-    const thr = (mp + mo) / 2, isPlay = (i) => like[i] > thr;
+    if (!byRing && !((mp - mo) / so >= D.scrSep)) return null;
+    if (byRing && cells.length && !((mp - mo) / so >= D.scrSep)) cells = [];
+    const thr = (mp + mo) / 2, isPlay = byRing ? (i) => R[i] >= D.ringOn : (i) => like[i] > thr;
     // the plays
     let runs = [];
+    const core = byRing ? D.ringCore : D.scrCore, bridge = byRing ? D.ringBridge : D.scrBridge;
     for (let i = 0; i < N;) {
       if (!isPlay(i)) { i++; continue; }
       let j = i;
       while (j + 1 < N && isPlay(j + 1)) j++;
-      if (times[j] - times[i] >= D.scrCore || i === 0 || j === N - 1) runs.push([i, j]);
+      if (times[j] - times[i] >= core || i === 0 || j === N - 1 || byRing) runs.push([i, j]);
       i = j + 1;
     }
-    // (and any inside one segment: a song with a long bright part)
-    const joined = [], within = (a, b) => segs.some((s) => a >= s.a - 1 && b <= s.b + 1);
+    // (and any inside one segment: a song with a long bright part — not by the ring, which needs no such help)
+    const joined = [], within = (a, b) => !byRing && segs.some((s) => a >= s.a - 1 && b <= s.b + 1);
     for (const r of runs) {
       const p = joined[joined.length - 1];
-      if (p && (times[r[0]] - times[p[1]] <= D.scrBridge || within(times[p[1]], times[r[0]]))) p[1] = r[1]; else joined.push(r.slice());
+      if (p && (times[r[0]] - times[p[1]] <= bridge || within(times[p[1]], times[r[0]]))) p[1] = r[1]; else joined.push(r.slice());
     }
-    const seen = (a, b) => segs.some((s) => Math.min(b, s.b) - Math.max(a, s.a) > 0.5 * Math.min(b - a, s.b - s.a));
+    const seen = (a, b) => byRing || segs.some((s) => Math.min(b, s.b) - Math.max(a, s.a) > 0.5 * Math.min(b - a, s.b - s.a));
     runs = joined.filter(([i, j]) => {
       const len = times[j] - times[i];
-      return len >= D.scrMinRun && (seen(times[i], times[j]) || len >= D.scrUnseen);
+      return byRing ? len >= D.ringMinRun : len >= D.scrMinRun && (seen(times[i], times[j]) || len >= D.scrUnseen);
     }).map(([i, j]) => [i, j, seen(times[i], times[j])]);
     if (!runs.length) return null;
     // the screen's layout distance between sample i and src[so…]; its change from the previous sample
@@ -652,6 +681,12 @@ const MaiDetect = (() => {
     const plays = runs.map(([i, j, known]) => {
       const p = { i, j, known, cut: i > 0 ? times[i] : null, kCut: i > 0 ? times[i - 1] : null, end: j + 1 < N ? times[j + 1] : null,
         kEnd: times[j], T0: null, kT0: null, R0: null, kR0: null, R1: null, kR1: null, r1Searched: null, iT0: null, iR0: null, iR1: null };
+      if (!cells.length) {
+        // (no cells to see the screen change by: the track start screen ~5.5 s before the play, the result ~2.5 s after)
+        if (p.cut != null) { p.T0 = Math.max(0, p.cut - D.ringT0); p.kT0 = Math.max(0, p.T0 - 0.5); p.iT0 = samplesIn(times, p.T0, Infinity)[0]; }
+        if (p.end != null) { p.R0 = Math.min(times[N - 1], p.end + D.ringR0); p.kR0 = p.R0 - 0.5; p.iR0 = samplesIn(times, p.R0, Infinity)[0]; }
+        return p;
+      }
       if (p.cut != null) {
         let b = biggest(p.cut - D.scrT0[0], p.cut - D.scrT0[1]);
         if (b >= 2 && sc[b - 1] >= D.scrT0Back * sc[b]) b--; // (caught mid-way: a title fading in)
@@ -667,6 +702,12 @@ const MaiDetect = (() => {
     const look = new Float32Array(L), bigQ = quantile(Array.from(sc).slice(1), 0.9);
     plays.forEach((p, n) => {
       if (p.R0 == null) return;
+      if (!cells.length) {
+        const next = plays[n + 1], lim = next && next.T0 != null ? next.T0 - 1 : times[N - 1];
+        if (p.R0 + D.ringR1 <= lim) { p.R1 = p.R0 + D.ringR1; p.kR1 = p.R1 - 0.5; p.iR1 = samplesIn(times, p.R1, Infinity)[0]; }
+        p.r1Searched = Math.min(lim, p.R0 + D.ringR1);
+        return;
+      }
       const [l0, l1] = samplesIn(times, p.R0 + D.scrLook[0], p.R0 + D.scrLook[1]);
       if (l1 < l0) return;
       const like = [];
@@ -1039,7 +1080,10 @@ const MaiDetect = (() => {
         : !sg.boost && sg.mean > D.sureLLR && sg.pos >= D.surePos && (!v || sg.cut != null || ev.R0 != null);
       if (flags.includes('short') && (!v || ev.T0 == null || ev.R0 == null)) sure = false;
       if ((cutStart || cutEnd) && play < D.normal[0]) sure = false; // (a few seconds of music at an edge: a preview?)
-      const song = { start, end, ev, k, sure, flags };
+      // (where the play itself is — the screen's cut into it and its end, else the song's sound — for laying the clean
+      // audio under it and reading the screen)
+      const where = p ? { cut: p.cut, end: p.end } : a ? { cut: ev.P0, end: ev.P1 } : null;
+      const song = { start, end, ev, k, sure, flags, play: where };
       if (D.debug) song.dbg = { a: s.a, b: s.b, cut: sg.cut, mean: sg.mean, pos: sg.pos, scr: p || null };
       return song;
     });

@@ -16,6 +16,9 @@
      POST /download/api/cancel/<id>
      GET  /download/api/file/<id>          → the file (kept an hour after it's ready, then deleted)
      GET  /download/api/zip?ids=a,b&name=… → finished ones in one ZIP (stored; its length known up front)
+   For maimai 剪輯 (its page, same rules):
+     POST /download/api/find    ← { q }      → { list: [{ id, title, channel, dur }] }   (YouTube's video search)
+     GET  /download/api/pipe/<probe>?want=video|audio&h=1080 → the looked-up video as it downloads, kept nowhere
    A job's id is its key: whoever has it can see and fetch it. Only the count of files is kept (stats.download). */
 'use strict';
 const fs = require('fs');
@@ -36,8 +39,9 @@ const NOBODY = 65534, ROOT_USER = process.getuid && process.getuid() === 0;
 const MIN = 60e3, HOUR = 3600e3, GB = 1e9;
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36';
 // one file at most (the disk has a few GB; a file is on it twice while picture and sound are joined), lists, the
-// queue per visitor, links looked up and downloads started per 10 minutes, what one visitor may keep on the disk
-const CAP = { public: { size: 2 * GB, list: 50, queue: 20, probes: 40, starts: 80, keep: 4 * GB }, lan: { size: 4 * GB, list: 200, queue: 200, probes: 400, starts: 800, keep: 12 * GB } };
+// queue per visitor, links looked up and downloads started per 10 minutes, what one visitor may keep on the disk, and
+// what one may have sent straight through (maimai 剪輯) in an hour
+const CAP = { public: { size: 2 * GB, list: 50, queue: 20, probes: 40, starts: 80, keep: 4 * GB, pipe: 8 * GB }, lan: { size: 4 * GB, list: 200, queue: 200, probes: 400, starts: 800, keep: 12 * GB, pipe: 80 * GB } };
 const MAX_PROBES = 3;       // look-ups at once, everyone together (each is yt-dlp and Deno, ~350 MB); 12 more may wait
 const RESERVE = 1.5 * GB;   // left free on the disk whatever happens
 const MAX_RUN = 2;          // downloads at once, everyone together
@@ -410,6 +414,29 @@ async function ytmSearch(q) {
   })(await r.json());
   return out;
 }
+// YouTube's own video search (its page asks the same): id, title, channel, length — for maimai 剪輯, which looks for
+// a song's game-size audio (the official channel's upload, a line-out recording) to lay under a noisy arcade one
+async function ytSearch(q) {
+  const d = new Date(Date.now() - 14 * 864e5), ver = `2.${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}.00.00`;
+  const r = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST', signal: AbortSignal.timeout(12e3),
+    headers: { 'Content-Type': 'application/json', 'User-Agent': UA, Origin: 'https://www.youtube.com', Referer: 'https://www.youtube.com/' },
+    body: JSON.stringify({ context: { client: { clientName: 'WEB', clientVersion: ver, hl: 'ja', gl: 'JP' } }, query: q, params: 'EgIQAQ%3D%3D' }),   // (videos only)
+  });
+  if (!r.ok) throw new Error(`yt ${r.status}`);
+  const out = [];
+  (function walk(o) {
+    if (!o || typeof o !== 'object' || out.length >= 15) return;
+    const v = o.videoRenderer;
+    if (v && v.videoId) {
+      const len = v.lengthText && v.lengthText.simpleText, runs = (x) => ((x && x.runs) || []).map((y) => y.text).join('');
+      if (len && /^\d+(:\d\d)+$/.test(len)) out.push({ id: v.videoId, title: runs(v.title), channel: runs(v.ownerText), dur: len.split(':').reduce((n, x) => n * 60 + +x, 0) });
+      return;
+    }
+    for (const x of Array.isArray(o) ? o : Object.values(o)) walk(x);
+  })(await r.json());
+  return out.filter((x) => /^[\w-]{11}$/.test(x.id));
+}
 // the one that's the same song: about as long, the same title, the same singer, not a live / remix / cover version
 function pickMatch(s, cands) {
   const clean = (t) => String(t || '').normalize('NFKC').toLowerCase().replace(/[([{【（][^)\]}】）]*(feat|ft\.|with )[^)\]}】）]*[)\]}】）]/g, ' ').replace(/\s+-\s+.*(remaster|version|edit).*$/i, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -593,6 +620,7 @@ setInterval(() => {
   for (const [k, c] of probeCache) if (now - c.at > 10 * MIN || !probes.has(c.id)) probeCache.delete(k);
   for (const [k, t] of asked) if (!t.some((x) => now - x < 10 * MIN)) asked.delete(k);
   for (const [k, t] of started) if (!t.some((x) => now - x < 10 * MIN)) started.delete(k);
+  for (const k of [...piped.keys()]) if (!pipedLately(k) && !pipes.get(k)) piped.delete(k);
   // what yt-dlp unpacked and left behind (a run stopped halfway)
   try { for (const n of fs.readdirSync(path.join(WORK, 'tmp'))) { const f = path.join(WORK, 'tmp', n); if (now - fs.lstatSync(f).mtimeMs > 3 * HOUR) fs.rmSync(f, { recursive: true, force: true }); } } catch {}
 }, MIN).unref();
@@ -803,6 +831,23 @@ function handle(req, res, url, { send, HEADERS, stats, save }) {
       return send(res, 200, { id });
     }
 
+    // maimai 剪輯: YouTube's search for a song's audio, and a looked-up video straight through
+    if (what === 'find' && req.method === 'POST') {
+      const b = await body(req);
+      const q = b && typeof b.q === 'string' ? b.q.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+      if (!q) return send(res, 400, { error: '沒有要找的' });
+      if (!allow(asked, who.key, (who.lan ? CAP.lan : CAP.public).probes)) return send(res, 429, { error: '查太多次了，休息幾分鐘再試' });
+      try { return send(res, 200, { list: await ytSearch(q) }); } catch { return send(res, 502, { error: 'YouTube 沒有回應，晚點再試' }); }
+    }
+    const pm = /^pipe\/([\w-]{16})$/.exec(what);
+    if (pm && req.method === 'GET') {
+      const p = probes.get(pm[1]);
+      if (!p || p.type !== 'video' || !p.infoFile) return send404(res, HEADERS);
+      if ((p.kind === 'other' || p.lan) && !who.lan) return send(res, 403, { error: 'lan' });
+      if (!allow(started, who.key, (who.lan ? CAP.lan : CAP.public).starts)) return send(res, 429, { error: '下載太多次了，休息幾分鐘再試' });
+      return sendPipe(req, res, p, who, new URL(req.url, 'http://x').searchParams, HEADERS);
+    }
+
     if (what === 'jobs' && req.method === 'GET') {
       const ids = (new URL(req.url, 'http://x').searchParams.get('ids') || '').split(',').slice(0, 300);
       return send(res, 200, ids.map((id) => jobs.get(id)).map((j, i) => (j ? pub(j) : { id: ids[i], state: 'gone' })));
@@ -826,6 +871,100 @@ function handle(req, res, url, { send, HEADERS, stats, save }) {
   })().catch((e) => { console.error('影音下載:', e); if (!res.headersSent) send(res, 500, { error: '伺服器出錯了' }); });
   return true;
 }
+// ---------- straight through (maimai 剪輯): a looked-up video sent to the page as it downloads, nothing kept ----------
+// want=audio: the best AAC sound alone (an m4a, as YouTube has it); want=video: H.264 up to 1080p (or ?h=720) and
+// that sound, joined by ffmpeg into a fragmented MP4 on the way (the page keeps it in its private files). Each
+// format is fetched by its own yt-dlp writing to a pipe, so nothing touches this disk.
+const pipes = new Map();   // visitor → how many running
+const piped = new Map();   // visitor → [[time, bytes]] over the last hour
+let pipesAll = 0;
+const MAX_PIPES = 3;
+const pipedLately = (key) => { const now = Date.now(), t = (piped.get(key) || []).filter(([at]) => now - at < HOUR); piped.set(key, t); return t.reduce((n, [, b]) => n + b, 0); };
+function pickFormats(info, want, maxH) {
+  const fm = (info.formats || []).filter((f) => /^[\w-]+$/.test(f.format_id || '') && !/drc/i.test(f.format_id));
+  const http = (f) => /^https?$/.test(f.protocol || '');
+  const best = (list, by) => list.reduce((a, f) => (!a || by(f) > by(a) ? f : a), null);
+  const auds = fm.filter(isAud);
+  const a = best(auds.filter((f) => /^mp4a/.test(f.acodec || '')), (f) => (http(f) ? 1e6 : 0) + (f.abr || f.tbr || 0)) || best(auds, (f) => (http(f) ? 1e6 : 0) + (f.abr || f.tbr || 0));
+  if (want === 'audio') return a ? { a } : null;
+  const vids = fm.filter((f) => isVid(f) && (!f.acodec || f.acodec === 'none') && f.height && f.height <= maxH);
+  const v = best(vids.filter((f) => /^avc1/.test(f.vcodec || '')), (f) => (http(f) ? 1e9 : 0) + f.height * 1e5 + Math.round(f.fps || 0) * 1e3 + (f.tbr || 0) / 1e3);
+  return v && a ? { v, a } : null;
+}
+function sendPipe(req, res, p, who, q, HEADERS) {
+  const want = q.get('want') === 'audio' ? 'audio' : 'video', maxH = Math.min(1080, Math.max(360, parseInt(q.get('h'), 10) || 1080));
+  const json = (code, error) => { res.writeHead(code, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error })); };
+  let info;
+  try { info = JSON.parse(fs.readFileSync(p.infoFile, 'utf8')); } catch { return send404(res, HEADERS); }
+  const f = pickFormats(info, want, maxH);
+  if (!f) return json(422, want === 'audio' ? '這部影片沒有可用的聲音' : '這部影片沒有 1080p 以下的 H.264 畫面');
+  const size = (x) => x.filesize || x.filesize_approx || 0, mine = pipes.get(who.key) || 0, budget = (who.lan ? CAP.lan : CAP.public).pipe;
+  if (mine >= 2 || pipesAll >= MAX_PIPES) return json(429, '現在下載的人很多，等一下再試');
+  if (pipedLately(who.key) + (f.v ? size(f.v) : 0) + size(f.a) > budget) return json(429, `一小時內下載太多了（上限 ${budget / GB} GB），晚點再試`);
+  pipes.set(who.key, mine + 1); pipesAll++;
+  const procs = [];
+  let ended = false, errs = '';
+  // (everything stopped and its place given back: when the page goes, when it's done, when something fails)
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    clearTimeout(deadline);
+    for (const x of procs) { kill(x); for (const st of x.stdio) if (st) st.destroy(); }
+    const n = (pipes.get(who.key) || 1) - 1;
+    if (n > 0) pipes.set(who.key, n); else pipes.delete(who.key);
+    pipesAll--;
+  };
+  // (a failure before anything was sent is said; after, the transfer is cut off, so the page doesn't take it as whole)
+  const fail = () => {
+    if (ended) return;
+    if (!res.headersSent) { console.warn(`maimai 剪輯 ${want}: ${errLine(errs)}`); json(502, why(errs)); } else res.destroy();
+    end();
+  };
+  // (no longer than twice the video's length and ten minutes: a page reading slowly doesn't keep a place for hours)
+  const deadline = setTimeout(fail, ((+info.duration || 0) * 2 + 600) * 1000);
+  res.on('close', end);
+  // (what's sent counts toward the hour's budget minute by minute as it goes; past it, the rest isn't sent)
+  const count = (c) => {
+    const list = piped.get(who.key) || [], now = Date.now(), last = list[list.length - 1];
+    if (last && now - last[0] < MIN) last[1] += c.length; else list.push([now, c.length]);
+    piped.set(who.key, list);
+    if (pipedLately(who.key) > budget * 1.02) fail();
+  };
+  const env = { HOME: path.join(WORK, 'home'), XDG_CACHE_HOME: path.join(WORK, 'home', '.cache'), PATH: `${BIN}:/usr/bin:/bin`, LANG: 'C.UTF-8', TMPDIR: path.join(WORK, 'tmp') };
+  const as = ROOT_USER ? { uid: NOBODY, gid: NOBODY } : {};
+  const run = (bin, args, stdio) => {
+    const x = spawn(path.join(BIN, bin), args, { cwd: WORK, env, detached: true, stdio, ...as });
+    procs.push(x);
+    x.on('error', (e) => { errs += `\n${e.message}`; fail(); });
+    x.stderr.on('data', (c) => { errs = (errs + c).slice(-4000); });
+    return x;
+  };
+  const yt = (fmt) => run('yt-dlp', [...ytBase(p.lan, p.kind), '--quiet', '--no-progress', '--no-part', '--load-info-json', p.infoFile, '-f', fmt.format_id, '-o', '-'], ['ignore', 'pipe', 'pipe']);
+  // the output: its first piece opens the answer, the rest follows; the answer ends only when the program making it
+  // ended well
+  const out = (x, head) => {
+    x.stdout.on('data', count);
+    x.stdout.once('data', (c) => { if (ended || res.headersSent) return; res.writeHead(200, head); res.write(c); x.stdout.pipe(res, { end: false }); });
+    x.on('close', (code) => { if (ended) return; if (code === 0 && res.headersSent) { res.end(); end(); } else fail(); });
+  };
+  const title = encodeURIComponent(String(info.title || '').slice(0, 200)), duration = String(+info.duration || 0);
+  try {
+    if (want === 'audio') {
+      out(yt(f.a), { ...HEADERS, 'Content-Type': 'audio/mp4', 'Cache-Control': 'no-store', 'X-Title': title, 'X-Duration': duration, 'X-Size': String(size(f.a)) });
+      return;
+    }
+    const yv = yt(f.v), ya = yt(f.a);
+    const ff = run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:3', '-i', 'pipe:4', '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy',
+      '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1'], ['ignore', 'pipe', 'pipe', 'pipe', 'pipe']);
+    yv.stdout.pipe(ff.stdio[3]); ya.stdout.pipe(ff.stdio[4]);
+    ff.stdio[3].on('error', () => {}); ff.stdio[4].on('error', () => {});
+    // (a yt-dlp that fails leaves the video short: the whole transfer fails, it doesn't just end early)
+    for (const y of [yv, ya]) y.on('close', (code) => { if (code !== 0) fail(); });
+    out(ff, { ...HEADERS, 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', 'X-Size': String(size(f.v) + size(f.a)), 'X-Duration': duration, 'X-Title': title, 'X-Video': `${f.v.height}p${Math.round(f.v.fps || 0)}` });
+  } catch (e) { errs += `\n${e.message}`; fail(); }
+}
+const send404 = (res, HEADERS) => { res.writeHead(404, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: '查詢過期了，請重新貼一次網址' })); };
+
 // a finished file, in pieces when asked (a download picked up again)
 function sendFile(req, res, j, HEADERS) {
   const size = j.size, m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -842,10 +981,11 @@ function sendFile(req, res, j, HEADERS) {
   require('stream').pipeline(readFile(j.file, { start, end }), res, () => {});
 }
 
-// yt-dlp keeps up with YouTube by updating often: once a day, when nothing is running
+// yt-dlp keeps up with YouTube by updating often: once a day, when nothing is running (or being sent straight through)
 function update() {
-  if (!ready() || running || !ROOT_USER) return;
+  if (!ready() || running || pipesAll || !ROOT_USER) return;
   const p = spawn(path.join(BIN, 'yt-dlp'), ['--update-to', 'stable'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  p.on('error', () => {});
   let out = '';
   p.stdout.on('data', (c) => { out += c; }); p.stderr.on('data', (c) => { out += c; });
   p.on('close', () => { const l = out.trim().split('\n').pop(); if (/Updated|up to date|latest/i.test(l)) console.log(`影音下載: yt-dlp ${l.slice(0, 120)}`); });

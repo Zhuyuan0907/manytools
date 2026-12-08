@@ -1,0 +1,204 @@
+/* maimai 剪輯 (/maimai): what its page asks this server about the game itself — never anything about a recording,
+   which stays in the browser. The song list and the jackets come from arcade-songs (zetaraku, an open community
+   list of every maimai でらっくす song with its charts and levels; the same data its site uses), fetched once a day;
+   the jackets are kept here, and from each a tiny picture of it (16×16, each colour z-scored) that the page's
+   screen reader matches a jacket seen on the cabinet's screen against.
+     GET /maimai/api/songs              → { at, v, jackets: [name…], songs: [{ id, t, a, j, b, v, c, s: [[type, diff, level, internal, intl]…] }] }
+     GET /maimai/api/jackets.bin?v=<v>  → that list's descriptors, in the order of its jackets: 16×16×3 Int8 (z × 32)
+     GET /maimai/api/jacket/<name>      → the jacket (PNG or JPEG, 190×190; only names in the list)
+   A new list goes out together with its descriptors (the page asks for the ones of the list it has: `v`); the one
+   before is kept for pages that loaded it earlier. Kept in /var/tmp/manytools-maimai (MM_WORK); ffmpeg (the download
+   tool's, DL_BIN) reads the jackets, as nobody when this runs as root. */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const WORK = process.env.MM_WORK || '/var/tmp/manytools-maimai';
+const BIN = process.env.DL_BIN || '/opt/manytools-dl/bin';
+const SRC = 'https://dp4p6x0xfi5o9.cloudfront.net/maimai';
+const JD = 16, JL = JD * JD * 3;
+const HOUR = 36e5, DAY = 24 * HOUR;
+const NAME = /^[0-9a-f]{64}\.(png|jpe?g)$/;
+const JK = path.join(WORK, 'jackets'), DESC = path.join(WORK, 'desc');
+for (const d of [JK, DESC]) fs.mkdirSync(d, { recursive: true });
+const AS = process.getuid && process.getuid() === 0 ? { uid: 65534, gid: 65534 } : {};
+
+// what the page gets: { v, gz (the list), bin (its descriptors, gzipped), names }, and the one before
+let pub = null, prev = null, refreshing = null;
+
+// arcade-songs' data → what the page needs: titles, artists, jackets, BPM, version, category, every chart's type
+// (dx / std / utage), difficulty, level ("14+"), internal level and whether the international version has it
+// (anything not shaped like that is left out: the data comes from another site)
+function compact(d) {
+  const str = (x) => (typeof x === 'string' ? x : '');
+  const all = d && Array.isArray(d.songs) ? d.songs.filter((s) => s && typeof s === 'object') : [];
+  const jackets = [...new Set(all.map((s) => s.imageName).filter((n) => typeof n === 'string' && NAME.test(n)))];
+  const at = new Map(jackets.map((n, i) => [n, i]));
+  const songs = all.filter((s) => str(s.title) && at.has(s.imageName)).map((s, id) => ({
+    id, t: s.title, a: str(s.artist), j: at.get(s.imageName), b: +s.bpm || 0, v: str(s.version), c: str(s.category),
+    s: (Array.isArray(s.sheets) ? s.sheets : []).filter((x) => x && str(x.type) && str(x.difficulty))
+      .map((x) => [str(x.type), str(x.difficulty), str(x.level), +x.internalLevelValue || 0, x.regions && x.regions.intl ? 1 : 0]),
+  }));
+  return { at: d && typeof d.updateTime === 'string' ? d.updateTime : null, jackets, songs };
+}
+const usable = (c) => c.songs.length >= 500 && c.jackets.length >= 500;
+
+// a body, read up to max bytes (no redirects: these addresses are fixed)
+async function get(url, max, ms) {
+  const r = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ms) });
+  if (!r.ok) throw new Error(`${r.status}`);
+  if (+r.headers.get('content-length') > max) throw new Error('too big');
+  const parts = [];
+  let n = 0;
+  for await (const c of r.body) { n += c.length; if (n > max) throw new Error('too big'); parts.push(Buffer.from(c)); }
+  return Buffer.concat(parts);
+}
+
+// the list (yesterday's while it's under a day old; one that isn't a song list isn't kept), its descriptors, then
+// both out at once
+async function refresh() {
+  const file = path.join(WORK, 'data.json');
+  const read = () => { try { return compact(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { return null; } };
+  let c = null;
+  try { if (Date.now() - fs.statSync(file).mtimeMs < DAY) c = read(); } catch {}
+  if (!c || !usable(c)) {
+    try {
+      const raw = (await get(`${SRC}/data.json`, 64e6, 60e3)).toString('utf8');
+      const fresh = compact(JSON.parse(raw));
+      if (!usable(fresh)) throw new Error('not a song list');
+      fs.writeFileSync(file + '.tmp', raw); fs.renameSync(file + '.tmp', file);
+      c = fresh;
+    } catch (e) {
+      console.warn('maimai 剪輯: song list not refreshed —', e.message);
+      if (!c) c = read();   // (an older one, if there is one)
+      if (!c || !usable(c)) return;
+    }
+  }
+  const v = crypto.createHash('sha1').update(JSON.stringify(c)).digest('base64url').slice(0, 16);
+  if (pub && pub.v === v) return;
+  const descs = await build(c.jackets);
+  c.v = v;
+  prev = pub;
+  pub = { v, gz: zlib.gzipSync(Buffer.from(JSON.stringify(c)), { level: 9 }), bin: zlib.gzipSync(descs, { level: 9 }), names: new Set(c.jackets) };
+}
+function refreshSoon() {
+  if (!refreshing) refreshing = refresh().catch((e) => console.warn('maimai 剪輯: song list —', e.message)).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+// a jacket here (fetched once; one that couldn't be had isn't asked for again for an hour); null when it can't be had
+const fetching = new Map(), missing = new Map();
+function jacket(name) {
+  const f = path.join(JK, name);
+  try { if (fs.statSync(f).size > 0) return Promise.resolve(f); } catch {}
+  if (Date.now() - (missing.get(name) || 0) < HOUR) return Promise.resolve(null);
+  if (fetching.has(name)) return fetching.get(name);
+  const p = get(`${SRC}/img/cover/${name}`, 3e6, 20e3).then((b) => {
+    const png = b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47, jpg = b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+    if (b.length < 100 || !(png || jpg)) throw new Error('not a picture');
+    fs.writeFileSync(f + '.part', b); fs.renameSync(f + '.part', f);
+    return f;
+  }).catch(() => {
+    missing.set(name, Date.now());
+    if (missing.size > 5000) missing.delete(missing.keys().next().value);
+    return null;
+  }).finally(() => fetching.delete(name));
+  fetching.set(name, p);
+  return p;
+}
+// a jacket made 16×16 (ffmpeg's area average), each colour z-scored, ×32 as Int8 — the page's MaiScreen.descOf
+function descOf(file) {
+  return new Promise((ok) => {
+    let p;
+    try {
+      p = spawn(path.join(BIN, 'ffmpeg'), ['-v', 'error', '-max_pixels', '4000000', '-i', file, '-vf', `scale=${JD}:${JD}:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+        { cwd: JK, stdio: ['ignore', 'pipe', 'ignore'], ...AS });
+    } catch { return ok(null); }
+    const chunks = [];
+    let n = 0;
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 15e3);
+    p.stdout.on('data', (c) => { n += c.length; if (n <= JL) chunks.push(c); });
+    p.on('error', () => { clearTimeout(timer); ok(null); });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      const b = Buffer.concat(chunks);
+      if (code !== 0 || n !== JL) return ok(null);
+      const out = Buffer.alloc(JL);
+      for (let c = 0; c < 3; c++) {
+        let m = 0, q = 0;
+        for (let i = c; i < JL; i += 3) { m += b[i]; q += b[i] * b[i]; }
+        m /= JL / 3;
+        const sd = Math.sqrt(Math.max(1e-6, q / (JL / 3) - m * m));
+        for (let i = c; i < JL; i += 3) out.writeInt8(Math.max(-127, Math.min(127, Math.round(((b[i] - m) / sd) * 32))), i);
+      }
+      ok(out);
+    });
+  });
+}
+// these jackets' descriptors, kept by name (desc/<name>.bin) so a new list only adds what's new, in this order (a
+// jacket that can't be had is all zeros: it matches nothing)
+async function build(jackets) {
+  const out = Buffer.alloc(jackets.length * JL);
+  let made = 0;
+  for (let i = 0; i < jackets.length; i++) {
+    const name = jackets[i], df = path.join(DESC, `${name}.bin`);
+    let d = null;
+    try { d = fs.readFileSync(df); if (d.length !== JL) d = null; } catch {}
+    if (!d) {
+      const f = await jacket(name);
+      d = f && await descOf(f);
+      if (d) { fs.writeFileSync(df + '.tmp', d); fs.renameSync(df + '.tmp', df); made++; }
+    }
+    if (d) d.copy(out, i * JL);
+  }
+  if (made) console.log(`maimai 剪輯: ${made} new jacket descriptors (${jackets.length} in all)`);
+  return out;
+}
+
+function handle(req, res, url, { send, HEADERS }) {
+  if (!url.startsWith('/maimai/api/') || url.startsWith('/maimai/api/stats')) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' }), true;
+  const what = url.slice('/maimai/api/'.length);
+  const zipped = (body, tag, type, cache) => {
+    if (req.headers['if-none-match'] === tag) { res.writeHead(304, { ...HEADERS, ETag: tag, 'Cache-Control': cache }); return res.end(); }
+    const head = { ...HEADERS, 'Content-Type': type, ETag: tag, 'Cache-Control': cache, Vary: 'Accept-Encoding' };
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      res.writeHead(200, { ...head, 'Content-Encoding': 'gzip', 'Content-Length': body.length });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
+    const plain = zlib.gunzipSync(body);
+    res.writeHead(200, { ...head, 'Content-Length': plain.length });
+    res.end(req.method === 'HEAD' ? undefined : plain);
+  };
+  if (what === 'songs' || what === 'jackets.bin') {
+    if (!pub) return send(res, 503, { error: '歌曲資料還在準備，等一下再試' }), true;
+    if (what === 'songs') return zipped(pub.gz, `"${pub.v}"`, 'application/json; charset=utf-8', 'public, max-age=3600'), true;
+    // (by the list's version: what's at that address never changes)
+    const v = new URL(req.url, 'http://x').searchParams.get('v');
+    const it = v ? [pub, prev].find((x) => x && x.v === v) : pub;
+    if (!it) return send(res, 404, { error: '歌曲資料更新了，請重新整理頁面' }), true;
+    return zipped(it.bin, `"b${it.v}"`, 'application/octet-stream', v ? 'public, max-age=604800, immutable' : 'no-cache'), true;
+  }
+  const m = /^jacket\/([0-9a-f]{64}\.(?:png|jpe?g))$/.exec(what);
+  if (m && [pub, prev].some((x) => x && x.names.has(m[1]))) {
+    jacket(m[1]).then((f) => {
+      if (!f) return send(res, 404, { error: 'not found' });
+      const b = fs.readFileSync(f), type = b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : 'image/png';
+      res.writeHead(200, { ...HEADERS, 'Content-Type': type, 'Content-Length': b.length, 'Cache-Control': 'public, max-age=2592000, immutable' });
+      res.end(req.method === 'HEAD' ? undefined : b);
+    }).catch(() => { if (!res.headersSent) send(res, 404, { error: 'not found' }); });
+    return true;
+  }
+  send(res, 404, { error: 'not found' });
+  return true;
+}
+
+function init() {
+  refreshSoon();
+  setInterval(refreshSoon, DAY / 2).unref();
+}
+
+module.exports = { handle, init, compact, _state: () => ({ pub, prev }), _refresh: refreshSoon };

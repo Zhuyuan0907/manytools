@@ -1,24 +1,28 @@
-/* maimai 剪輯: each song cut out of one arcade recording into its own MP4, here off the page so the page stays free.
-   With a fade (0.5 or 1 s) every frame is decoded, drawn over black — the first and the last frame fully black, the
-   picture rising from it and sinking back into it — and encoded again as H.264 at a fixed bit rate (a portrait
-   phone's rotation drawn into the picture, the short side made at most maxShort); the sound ramped up and down on a
-   smooth curve (no click) and encoded as AAC, 48 kHz stereo (Mediabunny's WebAssembly encoder where the browser has
-   none: Firefox, Chrome on Linux). Without a fade the packets are copied as they are, from the key frame at or before
-   the start: seconds per song, nothing lost, HDR and rotation kept. An HDR recording's picture to stay HDR (keepHdr) is
-   copied so too, only its sound faded: a browser hands a page HDR frames it can pass on but not change — drawn, to be
-   faded, they become SDR. Reading and writing: Mediabunny, one Input for every song of a file. Only the recording's
-   date goes into the files, never the phone's location.
-   Each song is written where the page says: the file it chose (Chrome, Edge), else the browser's private files
+/* maimai 剪輯: each song cut out of one arcade recording into its own MP4 — or several songs, from one recording or
+   more, made one film — here off the page so the page stays free.
+   Two ways, chosen per output:
+   · copy (Mediabunny's Conversion): the picture's packets as they are, from the key frame at or before the start —
+     seconds per song, nothing lost, HDR and rotation kept. Used for one song with no song card on it, and either no
+     fade or an HDR picture to keep (a browser hands a page HDR frames it can pass on but not change: drawn, they become
+     SDR). Its sound is copied too, or — to fade it or lay the song's clean audio under it — decoded and done again.
+   · render: every frame decoded, drawn (the song card slid in at the top left, a film's running total at the top
+     right, the fades as black), encoded again as H.264 at a fixed bit rate, the short side at most maxShort; title
+     and closing cards drawn between; the sound decoded, the clean audio laid under it, faded, encoded as AAC 48 kHz
+     stereo (Mediabunny's WebAssembly encoder where the browser has none: Firefox, Chrome on Linux).
+   The clean audio (the song's game-size recording, aligned by align.js): under the play only — from where both have it
+   to where either stops — at the loudness the phone heard the song, the recording's own sound turned down to `live`
+   (the taps, the crowd) and back up around it; 0.4 s ramps, a soft limit at the top. Only the recording's date goes
+   into the files, never the phone's location.
+   Each output is written where the page says: the file it chose (Chrome, Edge), else the browser's private files
    (OPFS, folder 'maimai-out'), else memory; it never leaves the computer.
-   page → { file, jobs: [{ id, start, end, name, handle? }], opts: { fade, maxShort, keepHdr } } · { cancel: true }
-          · { clean: true } (every song in the private files) · { clean: [entry…] } (just those)
-   → page { type: 'progress', id, p }
-          · { type: 'done', id, size, seconds, start, took, where, copied, hdr, file?, entry? }
-          · { type: 'error', id, message, canceled } · { type: 'end' } (after the last job) · { type: 'cleaned' }
-   (seconds: the song's length in the file; start: where it really starts — the key frame when copied; took: seconds
-   spent; where: 'handle', 'disk' or 'memory'; copied: its picture copied; hdr: it is HDR (copied from an HDR
-   recording); file: a File when no handle was given; entry: its name in the private files when it's there. Jobs
-   skipped after a cancel get an 'error' with canceled: true.) */
+   page → { jobs: [{ id, name, handle?, items, opts }] } · { cancel: true } · { clean: true } · { clean: [entry…] }
+     items: [{ kind: 'clip', file, start, end, badge?, hud?, mix? } | { kind: 'card', dur, bmp, total? }]
+     opts: { fade, maxShort, keepHdr, live, size?: { w, h }, fps? }
+     badge: { bmp, x, y, t0 } · mix: { ref (Blob), offset, drift, mid, a, b, recRms }
+     hud: { before, after, plus, x, y, px, py, at, from, to, atlas } (a film's total: panel bitmaps, the number drawn)
+   (the old shape { file, jobs: [{ id, start, end, name, handle }], opts } is still taken: one clip a job)
+   → page { type: 'progress', id, p } · { type: 'done', id, size, seconds, start, took, where, copied, hdr, file?, entry? }
+          · { type: 'error', id, message, canceled } · { type: 'end' } · { type: 'cleaned' } */
 importScripts('/video/lib/mediabunny.min.js');
 (() => {
   'use strict';
@@ -27,10 +31,10 @@ importScripts('/video/lib/mediabunny.min.js');
   const IS_FIREFOX = /firefox/i.test(navigator.userAgent);
   // video bit rate by the output's short side: [≤ 30 fps, more]
   const BITRATE = { 720: [6e6, 9e6], 1080: [10e6, 16e6], 1440: [20e6, 30e6], 2160: [45e6, 68e6] };
-  const SOUND = { numberOfChannels: 2, sampleRate: 48000, bitrate: 192e3 };
+  const RATE = 48000, SOUND = { numberOfChannels: 2, sampleRate: RATE, bitrate: 192e3 };
   const NO_DECODE = '這個瀏覽器解不開這支影片的畫面', NO_ENCODE = '這個瀏覽器不能編碼 H.264';
   const post = (m) => self.postMessage(m);
-  let src = null, conv = null, chain = Promise.resolve(), received = 0, canceledTo = 0, serial = 0;
+  let conv = null, chain = Promise.resolve(), received = 0, canceledTo = 0, serial = 0, outputNow = null;
 
   // a frame rate the encoder should be told (the nearest standard one when close; never above 60)
   function snapFps(f) {
@@ -41,6 +45,9 @@ importScripts('/video/lib/mediabunny.min.js');
     }
     return Math.min(60, best || Math.round(f * 100) / 100);
   }
+  const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+  const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  const easeOut = (x) => { x = clamp(x, 0, 1); return 1 - (1 - x) ** 3; };
 
   // ---------- AAC: the browser's own encoder, else Mediabunny's WebAssembly one (fetched once) ----------
   let aac = null;
@@ -58,90 +65,239 @@ importScripts('/video/lib/mediabunny.min.js');
     return canAac();
   })());
 
-  // ---------- the recording: opened once for all its songs ----------
+  // How late an encoder's sound comes out — its priming, which the frames' times don't account for (1024 samples for
+  // Mediabunny's WebAssembly AAC, ~1600 for WebKit's own here): a click encoded and read back, once a codec. Its input
+  // is then stamped that much early, and the file says to skip it (an edit list, as a phone's own files have). Not
+  // found, or odd: 0, as before.
+  const lateness = new Map();
+  function encoderLate(codec) {
+    if (!lateness.has(codec)) lateness.set(codec, (async () => {
+      try {
+        const target = new MB.BufferTarget(), out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+        const src = new MB.AudioSampleSource({ codec, bitrate: 192e3 });
+        out.addAudioTrack(src);
+        await out.start();
+        const n = RATE / 2, at = Math.round(RATE * 0.2), x = new Float32Array(n);
+        for (let i = 0; i < 480; i++) x[at + i] = 0.8 * Math.sin((2 * Math.PI * 1000 * i) / RATE);
+        for (let i = 0; i < n; i += 1024) {
+          const k = Math.min(1024, n - i), d = new Float32Array(k * 2);
+          d.set(x.subarray(i, i + k)); d.set(x.subarray(i, i + k), k);
+          const smp = new MB.AudioSample({ data: d, format: 'f32-planar', numberOfChannels: 2, sampleRate: RATE, timestamp: i / RATE });
+          await src.add(smp);
+          smp.close();
+        }
+        await out.finalize();
+        const input = new MB.Input({ source: new MB.BufferSource(target.buffer), formats: MB.ALL_FORMATS });
+        let heard = null;
+        for await (const smp of new MB.AudioSampleSink(await input.getPrimaryAudioTrack()).samples()) {
+          if (heard == null) {
+            const m = smp.numberOfFrames, y = new Float32Array(m);
+            smp.copyTo(y, { planeIndex: 0, format: 'f32-planar' });
+            for (let i = 0; i < m; i++) if (Math.abs(y[i]) > 0.2) { heard = smp.timestamp + i / smp.sampleRate; break; }
+          }
+          smp.close();
+        }
+        const late = heard == null ? 0 : heard - at / RATE;
+        return late > 0.002 && late < 0.1 ? late : 0;
+      } catch { return 0; }
+    })());
+    return lateness.get(codec);
+  }
+
+  // ---------- recordings: each opened once ----------
+  const opened = new Map();
   const keyOf = (f) => `${f.name}|${f.size}|${f.lastModified}`;
   async function open(file) {
     if (!(file instanceof Blob)) throw new Error('沒有收到影片檔');
-    if (src && src.key === keyOf(file)) return src;
-    if (src) { try { src.input.dispose(); } catch {} src = null; }
+    const k = keyOf(file);
+    if (opened.has(k)) return opened.get(k);
     const input = new MB.Input({ source: new MB.BlobSource(file), formats: MB.ALL_FORMATS });
     const v = await input.getPrimaryVideoTrack();
     if (!v) { input.dispose(); throw new Error('這個檔案裡沒有影片畫面'); }
     const fr = await v.computeFrameRateMetrics().catch(() => null);
-    src = {
-      key: keyOf(file), input, v, size: file.size, duration: await input.computeDuration(),
+    const s = {
+      key: k, input, v, size: file.size, duration: await input.computeDuration(),
       w: await v.getDisplayWidth(), h: await v.getDisplayHeight(), canDecode: await v.canDecode().catch(() => false),
       fps: snapFps(fr && fr.bestGuessFrameRate), hdr: await v.hasHighDynamicRange().catch(() => false),
     };
-    return src;
+    opened.set(k, s);
+    return s;
   }
+  function closeAll() { for (const s of opened.values()) { try { s.input.dispose(); } catch {} } opened.clear(); }
   // the sound: the primary track among those this browser can decode (fade) or MP4 can hold (copy), else the primary
-  async function soundOf(s, fade) {
+  async function soundOf(s, decode) {
     const mp4 = new MB.Mp4OutputFormat().getSupportedAudioCodecs();
-    const ok = fade ? (t) => t.canDecode().catch(() => false) : async (t) => mp4.includes(await t.getCodec());
-    return (await s.input.getPrimaryAudioTrack({ filter: ok })) || s.input.getPrimaryAudioTrack();
+    const ok = decode ? (t) => t.canDecode().catch(() => false) : async (t) => mp4.includes(await t.getCodec());
+    return (await s.input.getPrimaryAudioTrack({ filter: ok })) || (decode ? null : s.input.getPrimaryAudioTrack());
   }
 
-  // ---------- the fades ----------
-  // the picture: every frame drawn over black (one colour path for all of them), its opacity rising over the first
-  // F seconds from a fully black first frame and falling over the last F to a fully black last frame
+  // ---------- resampling: a streaming windowed-sinc resampler for one channel (Hann, cut-off 0.45 × the lower rate) ----------
+  function resampler(inRate, outRate) {
+    if (inRate === outRate) return null;
+    const gcd = (a, b) => (b ? gcd(b, a % b) : a), G = gcd(inRate, outRate), L = outRate / G, M = inRate / G;
+    const ratio = inRate / outRate, fc = 0.45 * Math.min(1, 1 / ratio), hw = Math.ceil(12 * Math.max(1, ratio)), T = 2 * hw;
+    const P = Math.min(L, 512), tab = new Float32Array(P * T);
+    for (let ph = 0; ph < P; ph++) {
+      const frac = ph / P;
+      let s = 0;
+      for (let t = 0; t < T; t++) {
+        const d = t - hw + 1 - frac, x = 2 * fc * d;
+        const v = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * (Math.abs(d) < hw ? 0.5 + 0.5 * Math.cos((Math.PI * d) / hw) : 0);
+        tab[ph * T + t] = v; s += v;
+      }
+      for (let t = 0; t < T; t++) tab[ph * T + t] /= s;
+    }
+    let buf = new Float32Array(1 << 15), len = hw - 1, base = -(hw - 1), oi = 0, ph = 0;
+    // x (n samples) in → the output samples that are now complete
+    return (x, n) => {
+      if (len + n > buf.length) { const b2 = new Float32Array(Math.max(buf.length * 2, len + n + 1024)); b2.set(buf.subarray(0, len)); buf = b2; }
+      buf.set(x.subarray(0, n), len); len += n;
+      const out = [];
+      while (oi + hw <= base + len - 1) {
+        const row = (P === L ? ph : Math.floor((ph * P) / L)) * T, o = oi - hw + 1 - base;
+        let s = 0;
+        for (let t = 0; t < T; t++) s += buf[o + t] * tab[row + t];
+        out.push(s);
+        ph += M; oi += Math.floor(ph / L); ph %= L;
+      }
+      const drop = Math.max(0, Math.min(len, oi - hw + 1 - base));
+      if (drop) { buf.copyWithin(0, drop, len); len -= drop; base += drop; }
+      return Float32Array.from(out);
+    };
+  }
+  // a whole sound (the clean audio) as two channels at a rate
+  async function decodeAll(blob, rate) {
+    const input = new MB.Input({ source: new MB.BlobSource(blob), formats: MB.ALL_FORMATS });
+    try {
+      const t = await input.getPrimaryAudioTrack({ filter: (x) => x.canDecode().catch(() => false) });
+      if (!t) throw new Error('這個瀏覽器解不開原曲的聲音');
+      const inRate = await t.getSampleRate(), parts = [[], []];
+      let tmp = new Float32Array(0);
+      for await (const s of new MB.AudioSampleSink(t).samples()) {
+        const n = s.numberOfFrames, ch = s.numberOfChannels;
+        if (!n) { s.close(); continue; }
+        for (let c = 0; c < 2; c++) {
+          const p = new Float32Array(n);
+          s.copyTo(p, { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' });
+          if (ch > 2 && c === 1) { if (tmp.length < n) tmp = new Float32Array(n); for (let k = 2; k < ch; k++) { s.copyTo(tmp, { planeIndex: k, format: 'f32-planar' }); for (let i = 0; i < n; i++) p[i] = (p[i] + tmp[i]) / 2; } }
+          parts[c].push(p);
+        }
+        s.close();
+      }
+      const join = (list) => { let n = 0; for (const p of list) n += p.length; const o = new Float32Array(n); let k = 0; for (const p of list) { o.set(p, k); k += p.length; } return o; };
+      let L = join(parts[0]), R = join(parts[1]);
+      if (inRate !== rate) {
+        const ra = resampler(inRate, rate), rb = resampler(inRate, rate), pad = new Float32Array(64);
+        const cat = (x, y) => { const o = new Float32Array(x.length + y.length); o.set(x); o.set(y, x.length); return o; };
+        L = cat(ra(L, L.length), ra(pad, 64)); R = cat(rb(R, R.length), rb(pad, 64));
+      }
+      return { L, R, rate };
+    } finally { try { input.dispose(); } catch {} }
+  }
+
+  // ---------- the clean audio under a recording ----------
+  // prepare: the clean audio decoded at the rate the recording's sound will be mixed at, its loudness over the span
+  async function prepareMix(mix, rate) {
+    if (!mix || !mix.ref) return null;
+    const ref = await decodeAll(mix.ref, rate);
+    const refAt = (t) => t - (mix.offset + (mix.drift || 0) * (t - (mix.mid || 0)));   // recording time → clean time
+    // its loudness where it plays (rms of both channels), against the recording's there (from the page's analysis)
+    let s = 0, n = 0;
+    const i0 = Math.max(0, Math.floor(refAt(mix.a) * rate)), i1 = Math.min(ref.L.length, Math.floor(refAt(mix.b) * rate));
+    for (let i = i0; i < i1; i += 4) { s += ref.L[i] * ref.L[i] + ref.R[i] * ref.R[i]; n += 2; }
+    const refRms = Math.sqrt(s / Math.max(1, n)) || 1e-3;
+    const gain = clamp((mix.recRms || 0.1) / refRms, 0.05, 8);
+    return { ...mix, ref, refAt, gain, rate, live: clamp(mix.live == null ? 0.35 : mix.live, 0, 1) };
+  }
+  // the clean audio added into a stretch of the recording's sound (planar, rate), its first frame at recording time t0
+  // (the clean audio read at its own rate, m.rate: the two needn't be the same)
+  function mixInto(L, R, n, rate, t0, m) {
+    if (!m) return;
+    const ramp = 0.4, rL = m.ref.L, rR = m.ref.R, len = rL.length;
+    for (let i = 0; i < n; i++) {
+      const t = t0 + i / rate;
+      const inside = smooth(Math.min((t - m.a) / ramp, (m.b - t) / ramp));   // 0 outside the span, 1 inside it
+      const recGain = 1 - (1 - m.live) * smooth(Math.min((t - m.a + 0.2) / 0.6, (m.b + 0.2 - t) / 0.6));
+      let a = L[i] * recGain, b = R[i] * recGain;
+      if (inside > 0) {
+        const x = m.refAt(t) * m.rate, k = Math.floor(x), f = x - k;
+        if (k >= 0 && k + 1 < len) { const g = m.gain * inside; a += (rL[k] * (1 - f) + rL[k + 1] * f) * g; b += (rR[k] * (1 - f) + rR[k + 1] * f) * g; }
+      }
+      // (a soft knee above 0.8: the two together can be louder than either)
+      L[i] = Math.abs(a) <= 0.8 ? a : Math.sign(a) * (0.8 + 0.2 * Math.tanh((Math.abs(a) - 0.8) / 0.2));
+      R[i] = Math.abs(b) <= 0.8 ? b : Math.sign(b) * (0.8 + 0.2 * Math.tanh((Math.abs(b) - 0.8) / 0.2));
+    }
+  }
+
+  // ---------- copy: Conversion ----------
+  // the picture: every frame drawn over black, its opacity rising over the first F seconds from a fully black first
+  // frame and falling over the last F to a fully black last frame
   function fadeVideo(D, F) {
     let cv = null, g = null;
     return (sample) => {
       const t0 = sample.timestamp, t1 = t0 + sample.duration;
       const a = Math.min(1, Math.max(0, t0 / F), Math.max(0, (D - t1) / F));
-      const w = sample.displayWidth, h = sample.displayHeight; // upright and resized already
-      if (!cv || cv.width !== w || cv.height !== h) {
-        cv = new OffscreenCanvas(w, h);
-        g = cv.getContext('2d', { alpha: IS_FIREFOX }); // (as Mediabunny does: Firefox glitches with opaque canvases)
-      }
+      const w = sample.displayWidth, h = sample.displayHeight;
+      if (!cv || cv.width !== w || cv.height !== h) { cv = new OffscreenCanvas(w, h); g = cv.getContext('2d', { alpha: IS_FIREFOX }); }
       // the frame, then black over it at 1 − a (WebKit ignores globalAlpha when it draws a video frame)
       if (a > 0) sample.draw(g, 0, 0, w, h);
       if (a < 1) { g.globalAlpha = 1 - a; g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.globalAlpha = 1; }
-      return cv; // (Mediabunny takes a snapshot with the sample's timestamp and duration)
+      return cv;
     };
   }
-  // the sound: a smoothstep gain over the first and the last F seconds (samples arrive trimmed, timed 0…D). The
-  // samples are laid end to end unless 50 ms or more apart: some cameras (a dashcam) stamp their sound on the video's
-  // 1/30 s grid, and Firefox and WebKit pass those stamps on — steps back, which the MP4 writer refuses
-  function fadeAudio(D, F) {
-    const curve = (x) => x * x * (3 - 2 * x);
-    let next = 0;
+  // the sound: the clean audio laid under it, a smoothstep gain over the first and the last F seconds (samples arrive
+  // trimmed, timed 0…D). The samples are laid end to end unless 50 ms or more apart: some cameras stamp their sound
+  // on the video's 1/30 s grid, and Firefox and WebKit pass those stamps on — steps back, which the MP4 writer refuses
+  // (handed on in AAC's own frames, 1024, on one timeline from the first — a gap filled with silence: see sound() in
+  // render; the last part frame, under 22 ms, is left out)
+  function fadeAudio(D, F, start, m, late) {
+    let next = 0, first = null, sent = 0, have = 0, buf = null;
     return (s) => {
       const n = s.numberOfFrames, ch = s.numberOfChannels, sr = s.sampleRate;
       if (!n) return null;
       let t0 = s.timestamp;
-      if (t0 + n / sr <= next - 0.05) return null; // (all of it out already)
+      if (t0 + n / sr <= next - 0.05) return null;
       if (t0 < next || t0 - next < 0.05) t0 = next;
+      const gap = first == null ? 0 : Math.round((t0 - next) * sr);
       next = t0 + n / sr;
-      const edge = t0 < F || next > D - F;
-      if (!edge && s.format === 'f32-planar') { // (one sample format for the whole stream)
-        if (t0 !== s.timestamp) s.setTimestamp(t0);
-        return s;
-      }
-      const out = new Float32Array(n * ch);
-      for (let c = 0; c < ch; c++) {
-        const p = out.subarray(c * n, (c + 1) * n);
-        s.copyTo(p, { planeIndex: c, format: 'f32-planar' });
-        if (edge) {
-          for (let i = 0; i < n; i++) {
-            const t = t0 + i / sr, x = Math.min(1, Math.max(0, t / F), Math.max(0, (D - t) / F));
-            if (x < 1) p[i] *= curve(x);
-          }
+      if (first == null) first = t0;
+      const edge = F > 0 && (t0 < F || next > D - F);
+      const C = Math.max(2, ch), out = new Float32Array(n * C);
+      for (let c = 0; c < C; c++) s.copyTo(out.subarray(c * n, (c + 1) * n), { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' });
+      if (m) mixInto(out.subarray(0, n), out.subarray(n, 2 * n), n, sr, start + t0, m);
+      if (edge) {
+        for (let c = 0; c < C; c++) {
+          const p = out.subarray(c * n, (c + 1) * n);
+          for (let i = 0; i < n; i++) { const t = t0 + i / sr, x = Math.min(1, Math.max(0, t / F), Math.max(0, (D - t) / F)); if (x < 1) p[i] *= smooth(x); }
         }
       }
-      return new MB.AudioSample({ data: out, format: 'f32-planar', numberOfChannels: ch, sampleRate: sr, timestamp: t0 });
+      if (!buf || buf.length !== C * 1024) { buf = new Float32Array(C * 1024); have = 0; }
+      const done = [];
+      const put = (src, len) => {
+        for (let i = 0; i < len;) {
+          const k = Math.min(1024 - have, len - i);
+          for (let c = 0; c < C; c++) { if (src) buf.set(src.subarray(c * len + i, c * len + i + k), c * 1024 + have); else buf.fill(0, c * 1024 + have, c * 1024 + have + k); }
+          have += k; i += k;
+          if (have === 1024) {
+            done.push(new MB.AudioSample({ data: buf.slice(), format: 'f32-planar', numberOfChannels: C, sampleRate: sr, timestamp: first + sent / sr - late }));
+            sent += 1024; have = 0;
+          }
+        }
+      };
+      if (gap > 0) put(null, gap);
+      put(out, n);
+      return done.length ? done : null;
     };
   }
 
-  // ---------- where a song goes ----------
-  // A write that fails stops the song (the stream itself never errs: Mediabunny would close an errored stream, which
-  // throws where nobody catches it); while the file is being finished it can't be canceled, so it's checked after.
+  // ---------- where an output goes ----------
+  // A write that fails stops it (the stream itself never errs: Mediabunny would close an errored stream, which throws
+  // where nobody catches it); while the file is being finished it can't be canceled, so it's checked after.
   function failed(sink, e) {
     sink.failed = e || true;
     if (conv) conv.cancel().catch(() => {});
+    if (outputNow) outputNow.cancel().catch(() => {});
   }
-  // the file the page chose: written through its writable, committed only when the song is complete
   async function toHandle(handle) {
     const w = await handle.createWritable();
     const sink = {
@@ -161,16 +317,16 @@ importScripts('/video/lib/mediabunny.min.js');
   // only ~400 MB in Chrome's Incognito and Firefox's private windows)
   async function toDisk(name, bytes) {
     const room = await navigator.storage.estimate().catch(() => null);
-    if (room && room.quota - room.usage < bytes) throw new Error('no room'); // (Firefox tells; Chrome's Incognito: 10 GB)
+    if (room && room.quota - room.usage < bytes) throw new Error('no room');
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true });
     const fh = await dir.getFileHandle(name, { create: true });
     let h;
     try { h = await fh.createSyncAccessHandle(); } catch (e) { try { await dir.removeEntry(name); } catch {} throw e; }
-    let open = true;
-    const shut = async () => { if (open) { open = false; await h.flush(); await h.close(); } };
+    let isOpen = true;
+    const shut = async () => { if (isOpen) { isOpen = false; await h.flush(); await h.close(); } };
     const sink = {
       where: 'disk', disk: true, failed: false, fastStart: false, entry: name,
-      // (a write that doesn't fit — Chrome returns a wrong count, Firefox a short one: the song is made in memory)
+      // (a write that doesn't fit — Chrome returns a wrong count, Firefox a short one: it's made in memory instead)
       target: new MB.StreamTarget(new WritableStream({
         async write(c) {
           if (sink.failed) return;
@@ -186,44 +342,40 @@ importScripts('/video/lib/mediabunny.min.js');
     try { await h.truncate(0); } catch (e) { await sink.drop(); throw e; }
     return sink;
   }
+  // (written as it's made, the index at the end like the others: the whole film isn't held twice while it's finished)
   function inMemory() {
     const target = new MB.BufferTarget();
     return {
-      where: 'memory', target, fastStart: 'in-memory',
+      where: 'memory', target, fastStart: false,
       done: async () => ({ size: target.buffer.byteLength, file: new Blob([target.buffer]) }),
       drop: async () => {},
     };
   }
 
-  // ---------- one song ----------
-  // the output's short side and video bit rate (fade mode)
-  function sizeOf(s, maxShort) {
-    const short = Math.min(s.w, s.h), outShort = maxShort > 0 ? Math.min(short, maxShort) : short;
-    const tier = [2160, 1440, 1080, 720].find((x) => outShort >= x) || 720;
-    return { short, outShort, bitrate: BITRATE[tier][s.fps > 31 ? 1 : 0] };
+  // the output's size and video bit rate when drawn: the short side at most maxShort, both sides even
+  function sizeOf(w, h, fps, maxShort) {
+    const short = Math.min(w, h), outShort = maxShort > 0 ? Math.min(short, maxShort) : short, k = outShort / short;
+    const W = Math.max(2, Math.round((w * k) / 2) * 2), H = Math.max(2, Math.round((h * k) / 2) * 2);
+    const tier = [2160, 1440, 1080, 720].find((x) => Math.min(W, H) >= x) || 720;
+    return { W, H, short, outShort, bitrate: BITRATE[tier][fps > 31 ? 1 : 0] };
   }
   class Canceled extends Error { constructor() { super('已取消'); this.canceled = true; } }
-  async function convert(s, job, start, end, fade, copy, maxShort, sink, halted) {
-    const D = end - start, F = Math.min(fade, D / 2);
-    const sound = await soundOf(s, fade > 0);
-    let video = {}, audio = {}; // copy: the packets as they are
-    if (fade > 0 && !copy) {
-      const { short, outShort, bitrate } = sizeOf(s, maxShort);
-      // smaller: by the short side, Mediabunny keeps the shape (even numbers); the same size: made even if it isn't
-      const size = outShort < short ? (s.w < s.h ? { width: outShort } : { height: outShort })
-        : s.w % 2 || s.h % 2 ? { width: s.w - (s.w % 2), height: s.h - (s.h % 2) } : {};
-      video = {
-        codec: 'avc', ...size, frameRate: s.fps, keyFrameInterval: 2,
-        quality: new MB.Quality({ bitrate }), process: fadeVideo(D, F),
-      };
+
+  // ---------- copy ----------
+  async function convert(s, job, clip, start, end, copy, sink, halted) {
+    const o = job.opts, fade = o.fade, D = end - start, F = Math.min(fade, D / 2);
+    const decodeSound = fade > 0 || !!clip.mix;
+    const sound = await soundOf(s, decodeSound) || (decodeSound ? await soundOf(s, false) : null);
+    let video = {}, audio = {};
+    if (!copy) {
+      const { W, H, bitrate } = sizeOf(s.w, s.h, s.fps, o.maxShort);
+      video = { codec: 'avc', ...(W !== s.w || H !== s.h ? { width: W, height: H, fit: 'fill' } : {}), frameRate: s.fps, keyFrameInterval: 2, quality: new MB.Quality({ bitrate }), process: fadeVideo(D, F) };
     }
-    if (fade > 0) {
-      // a sound this browser can't decode (Safari before 26) is copied as it is, without the fade
-      if (sound && (await sound.canDecode().catch(() => false))) {
-        audio = { numberOfChannels: 2, sampleRate: 48000, quality: new MB.Quality({ bitrate: 192e3 }),
-          process: fadeAudio(D, F) };
-        if (await aacReady()) audio.codec = 'aac'; // (else whatever MP4 takes that this browser can encode)
-      }
+    if (decodeSound && sound && (await sound.canDecode().catch(() => false))) {
+      const m = await prepareMix(clip.mix, RATE);   // (Conversion hands process() the sound at RATE)
+      const codec = (await aacReady()) ? 'aac' : undefined;
+      audio = { codec, numberOfChannels: 2, sampleRate: RATE, quality: new MB.Quality({ bitrate: 192e3 }), process: fadeAudio(D, F, start, m, await encoderLate(codec || 'opus')) };
+      if (!codec) delete audio.codec;
     }
     const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: sink.fastStart }), target: sink.target });
     const c = await MB.Conversion.init({
@@ -233,62 +385,247 @@ importScripts('/video/lib/mediabunny.min.js');
       audio: (t) => (t === sound ? audio : { discard: true }),
     });
     if (!c.isValid || !c.utilizedTracks.some((t) => t.isVideoTrack())) {
-      const r = c.discardedTracks.find((x) => x.track === s.v);
-      const why = r && r.reason;
+      const r = c.discardedTracks.find((x) => x.track === s.v), why = r && r.reason;
       throw new Error(why === 'undecodable_source_codec' ? NO_DECODE : why === 'no_encodable_target_codec' ? NO_ENCODE
         : `這段影片沒辦法輸出（${c.discardedTracks.map((x) => `${x.track.type}: ${x.reason}`).join(', ') || '?'}）`);
     }
     conv = c;
     if (halted()) { await c.cancel().catch(() => {}); throw new Canceled(); }
     let shown = 0;
-    c.onProgress = (p) => {
-      const now = performance.now();
-      if (now - shown >= 100) { shown = now; post({ type: 'progress', id: job.id, p }); }
-    };
+    c.onProgress = (p) => { const now = performance.now(); if (now - shown >= 100) { shown = now; post({ type: 'progress', id: job.id, p }); } };
     await c.execute();
     if (sink.failed) throw new Error('write failed');
   }
-  async function one(s, job, fade, maxShort, keepHdr, halted) {
-    const t0 = performance.now();
-    const copy = !(fade > 0) || (keepHdr && s.hdr); // the picture's packets copied
-    let start = Math.max(0, +job.start || 0);
-    const end = Math.min(s.duration, +job.end);
+
+  // ---------- render ----------
+  // what's drawn over a clip's frame at clip time tau (s): the song card, sliding in; a film's total
+  function drawOver(g, it, tau, W, H) {
+    const b = it.badge;
+    if (b && b.bmp) {
+      const k = easeOut((tau - (b.t0 || 0.3)) / 0.55);
+      if (k > 0) { g.globalAlpha = k; g.drawImage(b.bmp, b.x - (1 - k) * b.bmp.width * 0.18, b.y); g.globalAlpha = 1; }
+    }
+    const h = it.hud;
+    if (h) {
+      const done = tau >= h.at + 1.3;
+      const panel = done ? h.after : h.before;
+      if (panel) g.drawImage(panel, h.x, h.y);
+      // the total: counting up from the songs before to this one too, from when the result shows its number
+      const k = easeOut((tau - h.at) / 1.2), value = tau < h.at ? h.from : h.from + (h.to - h.from) * k;
+      if (h.atlas) drawNumber(g, h.atlas, value.toFixed(4), h.nx, h.ny, h.nh, 'right');
+      // "+97.1567%" popping in under it
+      if (h.plus && tau >= h.at && tau < h.at + 2.6) {
+        const u = tau - h.at, a = u < 0.25 ? u / 0.25 : u > 2.1 ? 1 - (u - 2.1) / 0.5 : 1, sc = 0.7 + 0.3 * easeOut(u / 0.3);
+        g.globalAlpha = clamp(a, 0, 1);
+        const w = h.plus.width * sc, hh = h.plus.height * sc;
+        g.drawImage(h.plus, h.px - w, h.py, w, hh);
+        g.globalAlpha = 1;
+      }
+    }
+  }
+  // a number from an atlas of glyphs ({ bmp, h, glyphs: { c: [x, w] } }), nh high, at x: its left edge, its right
+  // edge (align 'right') or its middle ('center')
+  function drawNumber(g, atlas, text, x, y, nh, align) {
+    const k = nh / atlas.h, chars = [...(text + '%')];
+    let w = 0;
+    for (const c of chars) { const gl = atlas.glyphs[c]; if (gl) w += gl[1] * k; }
+    let cx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+    for (const c of chars) {
+      const gl = atlas.glyphs[c];
+      if (!gl) continue;
+      g.drawImage(atlas.bmp, gl[0], 0, gl[1], atlas.h, cx, y, gl[1] * k, nh);
+      cx += gl[1] * k;
+    }
+  }
+  async function render(job, sink, halted, onP) {
+    const o = job.opts, items = job.items;
+    const first = items.find((x) => x.kind === 'clip');
+    const s0 = first ? await open(first.file) : null;
+    const fps = o.fps || (s0 ? s0.fps : 30);
+    const { W, H, bitrate } = o.size ? { W: o.size.w, H: o.size.h, bitrate: sizeOf(o.size.w, o.size.h, fps, 0).bitrate } : sizeOf(s0.w, s0.h, fps, o.maxShort);
+    const total = items.reduce((n, it) => n + (it.kind === 'card' ? it.dur : it.end - it.start), 0);
+    const cv = new OffscreenCanvas(W, H), g = cv.getContext('2d', { alpha: IS_FIREFOX });
+    const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: sink.fastStart }), target: sink.target });
+    outputNow = output;
+    const vsrc = new MB.CanvasSource(cv, { codec: 'avc', bitrate, keyFrameInterval: 2 });
+    output.addVideoTrack(vsrc, { frameRate: fps });
+    const hasAac = await aacReady(), late = await encoderLate(hasAac ? 'aac' : 'opus');
+    const asrc = new MB.AudioSampleSource({ codec: hasAac ? 'aac' : 'opus', bitrate: 192e3 });
+    output.addAudioTrack(asrc);
+    if (s0) { const tags = await s0.input.getMetadataTags().catch(() => null); if (tags && tags.date) output.setMetadataTags({ date: tags.date }); }
+    await output.start();
+    let T = 0, vT = 0;
+    const F = o.fade;
+    const progress = () => onP(clamp(vT / total, 0, 1));
+    // the sound reaches the encoder in AAC's own frames (1024), on one timeline across the cards and clips (each gives
+    // exactly its length): Mediabunny's WebAssembly AAC encoder stamps every frame one sample makes with that sample's
+    // time, so a sample of two frames would make two frames at one time
+    const pend = { L: new Float32Array(1024), R: new Float32Array(1024), n: 0, sent: 0 };
+    async function flushSound() {
+      if (!pend.n) return;
+      const n = pend.n, out = new Float32Array(n * 2);
+      out.set(pend.L.subarray(0, n)); out.set(pend.R.subarray(0, n), n);
+      const smp = new MB.AudioSample({ data: out, format: 'f32-planar', numberOfChannels: 2, sampleRate: RATE, timestamp: pend.sent / RATE - late });
+      await asrc.add(smp);
+      smp.close();
+      pend.sent += n; pend.n = 0;
+    }
+    async function sound(L, R) {
+      for (let i = 0; i < L.length;) {
+        const k = Math.min(1024 - pend.n, L.length - i);
+        pend.L.set(L.subarray(i, i + k), pend.n); pend.R.set(R.subarray(i, i + k), pend.n);
+        pend.n += k; i += k;
+        if (pend.n === 1024) await flushSound();
+      }
+    }
+    // silence, this long
+    async function silence(dur) {
+      const z = new Float32Array(1024);
+      for (let left = Math.round(dur * RATE); left > 0; left -= 1024) await sound(z.subarray(0, Math.min(1024, left)), z.subarray(0, Math.min(1024, left)));
+    }
+    for (const it of items) {
+      if (halted()) throw new Canceled();
+      if (it.kind === 'card') {
+        const dur = it.dur, n = Math.max(1, Math.round(dur * fps));
+        const video = (async () => {
+          for (let i = 0; i < n; i++) {
+            if (halted()) throw new Canceled();
+            const tau = i / fps, a = Math.min(1, F > 0 ? Math.min(tau / F, (dur - tau - 1 / fps) / F) : 1);
+            g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+            if (it.bmp) g.drawImage(it.bmp, 0, 0, W, H);
+            if (it.total && it.total.atlas) {
+              const tt = it.total, k = easeOut((tau - tt.at) / tt.dur);
+              drawNumber(g, tt.atlas, (tt.to * clamp(k, 0, 1)).toFixed(4), tt.x, tt.y, tt.h, tt.align || 'center');
+            }
+            if (a < 1) { g.globalAlpha = 1 - clamp(a, 0, 1); g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+            await vsrc.add(T + tau, 1 / fps);
+            vT = T + tau; progress();
+          }
+        })();
+        await Promise.all([video, silence(dur)]);
+        T += dur;
+        continue;
+      }
+      // a clip
+      const s = await open(it.file);
+      if (!s.canDecode) throw new Error(NO_DECODE);
+      const start = Math.max(0.03, it.start), end = Math.min(s.duration, it.end), D = end - start, Fc = Math.min(F, D / 2);
+      // (the frame fills the output, its shape kept: bars if it differs)
+      const k = Math.min(W / s.w, H / s.h), dw = s.w * k, dh = s.h * k, dx = (W - dw) / 2, dy = (H - dh) / 2;
+      const video = (async () => {
+        for await (const sample of new MB.VideoSampleSink(s.v).samples(start, end)) {
+          if (halted()) { sample.close(); throw new Canceled(); }
+          const t = sample.timestamp, d = sample.duration || 1 / fps;
+          if (t + d <= start) { sample.close(); continue; }
+          const tau = Math.max(0, t - start), a = Fc > 0 ? Math.min(1, Math.max(0, tau / Fc), Math.max(0, (D - tau - d) / Fc)) : 1;
+          if (dw !== W || dh !== H) { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
+          sample.draw(g, dx, dy, dw, dh);
+          sample.close();
+          drawOver(g, it, tau, W, H);
+          if (a < 1) { g.globalAlpha = 1 - a; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+          await vsrc.add(T + tau, d);
+          vT = T + tau; progress();
+        }
+      })();
+      const audio = (async () => {
+        const track = await soundOf(s, true);
+        if (!track) return silence(D);
+        const inRate = await track.getSampleRate(), m = await prepareMix(it.mix, RATE);
+        const rsL = resampler(inRate, RATE), rsR = resampler(inRate, RATE);
+        let placed = 0, next = start; // output frames written; the recording time the next input sample should be at
+        const emit = async (L, R) => {
+          const n = L.length;
+          if (!n) return;
+          const t0 = start + placed / RATE;
+          mixInto(L, R, n, RATE, t0, m);
+          if (Fc > 0) for (let i = 0; i < n; i++) { const tau = (placed + i) / RATE, x = Math.min(1, tau / Fc, (D - tau) / Fc); if (x < 1) { const gg = smooth(x); L[i] *= gg; R[i] *= gg; } }
+          await sound(L, R);
+          placed += n;
+        };
+        const feed = async (l, r, n) => { if (rsL) await emit(rsL(l, n), rsR(r, n)); else await emit(l.slice(0, n), r.slice(0, n)); };
+        const want = Math.round(D * RATE);
+        for await (const smp of new MB.AudioSampleSink(track).samples(start, end)) {
+          if (halted()) { smp.close(); throw new Canceled(); }
+          const n = smp.numberOfFrames, ch = smp.numberOfChannels;
+          if (!n || smp.sampleRate !== inRate) { smp.close(); continue; }
+          const l = new Float32Array(n), r = new Float32Array(n);
+          smp.copyTo(l, { planeIndex: 0, format: 'f32-planar' });
+          smp.copyTo(r, { planeIndex: Math.min(1, ch - 1), format: 'f32-planar' });
+          let ts = smp.timestamp;
+          smp.close();
+          // (a gap: silence over it; an overlap or what's before the start: skipped)
+          if (ts > next + 0.04) { const z = Math.round((ts - next) * inRate); await feed(new Float32Array(z), new Float32Array(z), z); next = ts; }
+          let from = Math.max(0, Math.round((next - ts) * inRate));
+          if (from >= n) continue;
+          await feed(from ? l.subarray(from) : l, from ? r.subarray(from) : r, n - from);
+          next = ts + n / inRate;
+          if (placed >= want) break;
+        }
+        // the end: exactly the clip's length (the resampler's tail, or silence)
+        if (placed < want) { const z = want - placed; await emit(new Float32Array(z), new Float32Array(z)); }
+      })();
+      await Promise.all([video, audio]);
+      T += D;
+    }
+    if (halted()) throw new Canceled();
+    await flushSound();
+    await output.finalize();
+    outputNow = null;
+    if (sink.failed) throw new Error('write failed');
+    return { seconds: total, W, H };
+  }
+
+  // ---------- one output ----------
+  async function one(job, halted) {
+    const t0 = performance.now(), o = job.opts;
+    const clips = job.items.filter((x) => x.kind === 'clip');
+    if (!clips.length) throw new Error('沒有要輸出的歌');
+    const c0 = clips[0], s0 = await open(c0.file);
+    // one song with nothing drawn on it goes through Conversion — its picture copied when there's no fade or an HDR
+    // picture is kept; anything more (a song card, a film) is rendered
+    const single = job.items.length === 1 && !c0.badge && !c0.hud;
+    const copy = single && (!(o.fade > 0) || (o.keepHdr && s0.hdr));
+    let start = Math.max(0, +c0.start || 0);
+    const end = Math.min(s0.duration, +c0.end);
     if (!(end - start >= 0.1)) throw new Error('這段太短了');
-    if (!copy && !s.canDecode) throw new Error(NO_DECODE);
+    if (!copy && !s0.canDecode) throw new Error(NO_DECODE);
     if (copy) {
       // a copy starts on a key frame: the one at or before the start
-      const ps = new MB.EncodedPacketSink(s.v);
-      const k = (await ps.getKeyPacket(start, { verifyKeyPackets: true }))
-        || (await ps.getFirstKeyPacket({ verifyKeyPackets: true }));
+      const ps = new MB.EncodedPacketSink(s0.v);
+      const k = (await ps.getKeyPacket(start, { verifyKeyPackets: true })) || (await ps.getFirstKeyPacket({ verifyKeyPackets: true }));
       if (k) start = Math.max(0, k.timestamp);
     }
     // (decoding, from 30 ms at the earliest: an iPhone's first AAC packets are stamped before 0, and WebKit's decoder,
-    // given one of those first, never answers; a copied key frame at 0 is then written 30 ms before the start)
-    if (fade > 0) start = Math.max(0.03, start);
-    if (!(end - start >= 0.1)) throw new Error('這段太短了');
+    // given one of those first, never answers)
+    if (o.fade > 0 || c0.mix || !copy) start = Math.max(0.03, start);
     post({ type: 'progress', id: job.id, p: 0 });
-    const run = (sink) => convert(s, job, start, end, fade, copy, maxShort, sink, halted);
+    const items = job.items.map((it) => (it === c0 ? { ...it, start, end } : it));
+    const total = items.reduce((n, it) => n + (it.kind === 'card' ? it.dur : it.end - it.start), 0);
+    const runIt = async (sink) => {
+      if (single) return convert(s0, job, c0, start, end, copy, sink, halted);
+      let shown = 0;
+      return render({ ...job, items }, sink, halted, (p) => { const now = performance.now(); if (now - shown >= 100) { shown = now; post({ type: 'progress', id: job.id, p }); } });
+    };
     let sink = null;
     if (job.handle) sink = await toHandle(job.handle);
     else {
       const safe = String(job.name || 'song.mp4').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-120);
       // (about how big it gets: the bit rate at most, or the file's own rate when copied)
-      const bytes = 1.1 * (end - start) * (copy ? s.size / s.duration : (sizeOf(s, maxShort).bitrate + 192e3) / 8);
+      const bytes = 1.1 * total * (copy ? s0.size / s0.duration : (sizeOf(s0.w, s0.h, s0.fps, o.maxShort).bitrate + 192e3) / 8);
       try { sink = await toDisk(`${Date.now().toString(36)}-${++serial}-${safe}`, bytes); } catch { sink = inMemory(); }
     }
     try {
-      try { await run(sink); }
+      try { await runIt(sink); }
       catch (e) {
         if (halted() || !sink.failed) throw e;
         if (!sink.disk) throw new Error(`存不進選的檔案（${(sink.failed && sink.failed.message) || '寫入失敗'}）`);
         // no room in the private files (a private window has little): again, in memory
         await sink.drop();
         sink = inMemory();
-        await run(sink);
+        await runIt(sink);
       }
       const r = await sink.done();
-      const out = { type: 'done', id: job.id, size: r.size, seconds: end - start, start,
-        took: (performance.now() - t0) / 1000, where: sink.where, copied: copy, hdr: copy && s.hdr };
+      const out = { type: 'done', id: job.id, size: r.size, seconds: total, start, took: (performance.now() - t0) / 1000, where: sink.where, copied: copy, hdr: copy && s0.hdr };
       if (sink.entry) out.entry = sink.entry;
       if (r.file) out.file = new File([r.file], job.name || 'song.mp4', { type: 'video/mp4' });
       post(out);
@@ -296,29 +633,29 @@ importScripts('/video/lib/mediabunny.min.js');
       await sink.drop();
       throw e;
     } finally {
-      conv = null;
+      conv = null; outputNow = null;
     }
   }
 
   // ---------- the messages ----------
   async function run(d, n) {
     const halted = () => n <= canceledTo;
-    const o = d.opts || {};
-    const fade = o.fade == null ? 0.5 : Math.max(0, +o.fade || 0);
-    const maxShort = o.maxShort == null ? 1080 : Math.max(0, +o.maxShort || 0), keepHdr = !!o.keepHdr;
-    let s = null, bad = null;
-    try { s = await open(d.file); } catch (e) { bad = e; }
-    for (const job of d.jobs) {
+    // (the old shape: one recording, a clip a job)
+    const jobs = d.file ? d.jobs.map((j) => ({ id: j.id, name: j.name, handle: j.handle, opts: d.opts || {}, items: [{ kind: 'clip', file: d.file, start: j.start, end: j.end }] })) : d.jobs;
+    for (const job of jobs) {
+      job.opts = { fade: 0.5, maxShort: 1080, keepHdr: false, live: 0.35, ...(job.opts || {}) };
+      job.opts.fade = Math.max(0, +job.opts.fade || 0);
+      job.opts.maxShort = Math.max(0, +job.opts.maxShort || 0);
       if (halted()) { post({ type: 'error', id: job.id, message: '已取消', canceled: true }); continue; }
       try {
-        if (bad) throw bad;
-        await one(s, job, fade, maxShort, keepHdr, halted);
+        await one(job, halted);
       } catch (e) {
-        const canceled = halted() || !!(e && e.canceled)
-          || (MB.ConversionCanceledError && e instanceof MB.ConversionCanceledError);
+        const canceled = halted() || !!(e && e.canceled) || (MB.ConversionCanceledError && e instanceof MB.ConversionCanceledError);
+        if (!canceled) console.error(e);
         post({ type: 'error', id: job.id, message: canceled ? '已取消' : String((e && e.message) || e), canceled });
       }
     }
+    closeAll();
     post({ type: 'end' });
   }
   async function clean(names) {
@@ -344,11 +681,11 @@ importScripts('/video/lib/mediabunny.min.js');
     if (d.cancel) {
       canceledTo = received;
       if (conv) conv.cancel().catch(() => {});
+      if (outputNow) outputNow.cancel().catch(() => {});
       return;
     }
     if (d.clean) chain = chain.then(() => clean(Array.isArray(d.clean) ? d.clean : null));
     else if (Array.isArray(d.jobs)) { const n = ++received; chain = chain.then(() => run(d, n)); }
-    chain = chain.catch((err) => post({ type: 'error', id: null, message: String((err && err.message) || err),
-      canceled: false }));
+    chain = chain.catch((err) => post({ type: 'error', id: null, message: String((err && err.message) || err), canceled: false }));
   };
 })();

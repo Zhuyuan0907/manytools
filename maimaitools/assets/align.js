@@ -1,0 +1,257 @@
+/* maimai 剪輯's song aligner: where a clean recording of a song (its game-size audio from YouTube) sits in the
+   phone's noisy recording of the same play, to the millisecond, so it can be laid under the picture. Pure JS core
+   (MaiAlign, also for Node tests) and, as a Worker, the decoding around it.
+     MaiAlign.align(rec, ref) → { offset, drift, mid, conf, cover, span: [a, b], peak, n } | null
+       rec, ref: mono Float32Array at 16 kHz. The lag (rec time − ref time) is offset + drift·(t − mid) at rec time t
+       (seconds; drift is the two clocks' difference, ~1e-4); span: the part of rec the two agree over; conf: the share
+       of 6 s windows across the overlap whose own best lag is this one; cover: the agreeing windows' length over the
+       shorter of the two (the same song ≳ 0.4, another song ≲ 0.1).
+     MaiAlign.refTimeOf(r, t), recTimeOf(r, τ): one clock in the other's terms.
+   How: the onset strength of each (the positive change of a 40-band log-mel spectrum every 10 ms, minus its own
+   1 s moving mean) cross-correlated over every lag (FFT); the four strongest lags, each judged by how many 6 s
+   windows agree with it within 20 ms (the arcade's noise, the taps and the crowd make single windows unreliable;
+   the song's whole pattern doesn't); the winner refined on a 2 ms onset strength over the agreeing span. Waveforms
+   aren't compared: the phone hears the speakers through a room, which smears their phase.
+   As a Worker: page → { id, file, start, end, ref } (ref: the song's audio as a Blob/File; file: the recording, its
+   sound decoded from start to end seconds) → { id, type: 'done', result } · { id, type: 'error', message } */
+const MaiAlign = (() => {
+  'use strict';
+  const SR = 16000;
+
+  function fft(re, im, inv) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = ((2 * Math.PI) / len) * (inv ? 1 : -1), wr = Math.cos(ang), wi = Math.sin(ang), half = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let j = 0; j < half; j++) {
+          const a = i + j, b = a + half, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+    if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+  }
+
+  // onset strength every hop samples: the positive change of nb log-mel bands (150–7000 Hz), nfft-point Hann frames
+  function onsets(x, hop, nfft, nb) {
+    const n = Math.max(0, Math.floor((x.length - nfft) / hop) + 1);
+    const mel = (f) => 2595 * Math.log10(1 + f / 700), unmel = (m) => 700 * (10 ** (m / 2595) - 1);
+    const pts = [];
+    for (let i = 0; i < nb + 2; i++) pts.push(unmel(mel(150) + ((mel(7000) - mel(150)) * i) / (nb + 1)));
+    const bands = [];
+    for (let b = 0; b < nb; b++) {
+      const ks = [], ws = [];
+      for (let k = 1; k < nfft / 2; k++) {
+        const f = (k * SR) / nfft, lo = pts[b], c = pts[b + 1], hi = pts[b + 2];
+        const w = f <= lo || f >= hi ? 0 : f <= c ? (f - lo) / (c - lo) : (hi - f) / (hi - c);
+        if (w > 0) { ks.push(k); ws.push(w); }
+      }
+      if (!ks.length) { ks.push(Math.max(1, Math.round((pts[b + 1] * nfft) / SR))); ws.push(1); }
+      bands.push([Int32Array.from(ks), Float64Array.from(ws)]);
+    }
+    const win = new Float64Array(nfft);
+    for (let i = 0; i < nfft; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / nfft);
+    const re = new Float64Array(nfft), im = new Float64Array(nfft), prev = new Float64Array(nb), out = new Float32Array(n);
+    for (let t = 0; t < n; t++) {
+      const o = t * hop;
+      for (let i = 0; i < nfft; i++) { re[i] = x[o + i] * win[i]; im[i] = 0; }
+      fft(re, im, false);
+      let f = 0;
+      for (let b = 0; b < nb; b++) {
+        const [ks, ws] = bands[b];
+        let e = 0;
+        for (let j = 0; j < ks.length; j++) { const k = ks[j]; e += ws[j] * (re[k] * re[k] + im[k] * im[k]); }
+        const l = Math.log(e + 1e-9);
+        if (t) { const d = l - prev[b]; if (d > 0) f += d; }
+        prev[b] = l;
+      }
+      out[t] = f;
+    }
+    return out;
+  }
+  // minus its moving mean over ±h, over its sd
+  function highpass(a, h) {
+    const n = a.length, out = new Float32Array(n), c = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) c[i + 1] = c[i] + a[i];
+    let s2 = 0;
+    for (let i = 0; i < n; i++) { const lo = Math.max(0, i - h), hi = Math.min(n, i + h + 1); out[i] = a[i] - (c[hi] - c[lo]) / (hi - lo); s2 += out[i] * out[i]; }
+    const sd = Math.sqrt(s2 / Math.max(1, n)) || 1;
+    for (let i = 0; i < n; i++) out[i] /= sd;
+    return out;
+  }
+  // r(lag) = Σ a[i] b[i − lag] for every lag, by FFT
+  function xcorr(a, b) {
+    let N = 1;
+    while (N < a.length + b.length) N <<= 1;
+    const ar = new Float64Array(N), ai = new Float64Array(N), br = new Float64Array(N), bi = new Float64Array(N);
+    ar.set(a); br.set(b);
+    fft(ar, ai, false); fft(br, bi, false);
+    for (let k = 0; k < N; k++) { const r = ar[k] * br[k] + ai[k] * bi[k], i = ai[k] * br[k] - ar[k] * bi[k]; ar[k] = r; ai[k] = i; }
+    fft(ar, ai, true);
+    return (lag) => ar[(lag + N) % N];
+  }
+  // normalised correlation of a[i] with b[i − lag] over i in [i0, i1)
+  function corrAt(a, b, lag, i0, i1) {
+    let s = 0, na = 0, nb = 0;
+    for (let i = Math.max(i0, lag, 0); i < Math.min(i1, b.length + lag, a.length); i++) { const x = a[i], y = b[i - lag]; s += x * y; na += x * x; nb += y * y; }
+    return na && nb ? s / Math.sqrt(na * nb) : 0;
+  }
+  const parabola = (y0, y1, y2) => { const d = y0 - 2 * y1 + y2; return d < 0 ? (y0 - y2) / (2 * d) : 0; };
+
+  function align(rec, ref) {
+    if (rec.length < SR * 20 || ref.length < SR * 20) return null;
+    // ---- coarse: 10 ms ----
+    const fa = highpass(onsets(rec, 160, 1024, 40), 50), fb = highpass(onsets(ref, 160, 1024, 40), 50);
+    const X = xcorr(fa, fb), cands = [];
+    const minOv = 1500; // (15 s of overlap at least)
+    for (let lag = -fb.length + minOv; lag < fa.length - minOv; lag++) {
+      const ov = Math.min(fa.length, lag + fb.length) - Math.max(0, lag);
+      cands.push([lag, X(lag) / Math.sqrt(ov)]);
+    }
+    if (!cands.length) return null;
+    cands.sort((x, y) => y[1] - x[1]);
+    const peaks = [];
+    for (const c of cands) { if (peaks.length >= 4) break; if (peaks.every((p) => Math.abs(p[0] - c[0]) > 50)) peaks.push(c); }
+    // each peak judged: 6 s windows (3 s apart) across the overlap, each one's best lag within ±20 frames
+    const judge = (L) => {
+      const lo = Math.max(0, L), hi = Math.min(fa.length, L + fb.length), agree = [];
+      let tot = 0;
+      for (let w0 = lo; w0 + 600 <= hi; w0 += 300) {
+        let bl = 0, bc = -1;
+        for (let d = -20; d <= 20; d++) { const c = corrAt(fa, fb, L + d, w0, w0 + 600); if (c > bc) { bc = c; bl = d; } }
+        tot++;
+        if (Math.abs(bl) <= 2 && bc > 0.15) agree.push(w0);
+      }
+      return { L, agree, tot };
+    };
+    const judged = peaks.map((p) => ({ ...judge(p[0]), score: p[1] }));
+    judged.sort((x, y) => y.agree.length - x.agree.length || y.score - x.score);
+    const best = judged[0];
+    if (!best.tot || best.agree.length < 2) return { offset: best.L / 100, conf: 0, span: null, peak: best.score, n: best.tot };
+    // the span the agreeing windows cover (the longest run with gaps of at most 4 windows)
+    const ag = best.agree;
+    let runA = ag[0], runB = ag[0], bestRun = [ag[0], ag[0]];
+    for (let k = 1; k < ag.length; k++) {
+      if (ag[k] - runB <= 300 * 5) runB = ag[k]; else { runA = runB = ag[k]; }
+      if (runB - runA > bestRun[1] - bestRun[0]) bestRun = [runA, runB];
+    }
+    const spanA = bestRun[0], spanB = bestRun[1] + 600;
+    // ---- fine: 2 ms over the span ----
+    const H2 = 32, s0 = Math.max(0, spanA * 160 - SR), s1 = Math.min(rec.length, spanB * 160 + SR);
+    const ga = highpass(onsets(rec.subarray(s0, s1), H2, 512, 32), 250);
+    const r0 = Math.max(0, s0 - best.L * 160 - SR * 2), r1 = Math.min(ref.length, s1 - best.L * 160 + SR * 2);
+    const gb = highpass(onsets(ref.subarray(r0, r1), H2, 512, 32), 250);
+    // (in 2 ms frames: rec frame i ↔ ref frame i − lf, where lf comes from the coarse lag and the two cut-outs)
+    const lf = Math.round((best.L * 160 + r0 - s0) / H2);
+    const curve = [];
+    for (let d = -15; d <= 15; d++) curve.push(corrAt(ga, gb, lf + d, 0, ga.length));
+    let k = 0;
+    for (let i = 1; i < curve.length; i++) if (curve[i] > curve[k]) k = i;
+    const frac = k > 0 && k < curve.length - 1 ? parabola(curve[k - 1], curve[k], curve[k + 1]) : 0;
+    let lagSamples = (lf + k - 15 + frac) * H2 + s0 - r0;
+    // ---- finest: the waveforms themselves, ±100 ms around that (the onsets are off by up to ~50 ms: a room smears them) ----
+    // Pre-emphasised (each sample minus 0.95 of the one before: the room's boom and the phone's low end count for
+    // little), correlated on three 8 s windows of the span: the speakers' sound through the room still lines up with
+    // the clean one to a fraction of a millisecond, the same in each window. Kept only when the windows agree.
+    const wave = (() => {
+      const W = 8 * SR, A0 = Math.max(SR, Math.floor(spanA * 160)), A1 = Math.min(rec.length - SR, Math.floor(spanB * 160)), R = Math.round(0.1 * SR);
+      if (A1 - A0 < W * 2) return null;
+      const pe = (x, i0, i1) => { const o = new Float32Array(Math.max(0, i1 - i0)); for (let i = Math.max(1, i0); i < i1; i++) o[i - i0] = x[i] - 0.95 * x[i - 1]; return o; };
+      const L0 = Math.round(lagSamples), per = [];
+      for (const c of [0.25, 0.5, 0.75]) {
+        const w0 = Math.round(A0 + (A1 - A0 - W) * c), a = pe(rec, w0, w0 + W), b = pe(ref, w0 - L0 - R, w0 + W - L0 + R);
+        if (b.length < W + 2 * R) continue;
+        let na = 0; for (let i = 0; i < W; i += 2) na += a[i] * a[i];
+        // (lag d ↔ a[i] against b[i + R − d]; every 4th lag first, then each one near the best)
+        const at = (d) => { let s = 0, nb = 0; for (let i = 0; i < W; i += 2) { const y = b[i + R - d]; s += a[i] * y; nb += y * y; } return na && nb ? s / Math.sqrt(na * nb) : 0; };
+        let bd = 0, br = -1;
+        for (let d = -R; d <= R; d += 4) { const r = at(d); if (r > br) { br = r; bd = d; } }
+        for (let d = bd - 4; d <= bd + 4; d++) { if (d === bd || Math.abs(d) > R) continue; const r = at(d); if (r > br) { br = r; bd = d; } }
+        const f = Math.abs(bd) < R ? parabola(at(bd - 1), br, at(bd + 1)) : 0;
+        per.push({ d: bd + f, r: br });
+      }
+      if (per.length < 2) return null;
+      const ds = per.map((x) => x.d).sort((x, y) => x - y), med = ds[ds.length >> 1];
+      const close = per.filter((x) => Math.abs(x.d - med) <= 0.002 * SR && x.r > 0.03);
+      return close.length >= 2 ? { d: close.reduce((n, x) => n + x.d, 0) / close.length, r: Math.min(...close.map((x) => x.r)) } : null;
+    })();
+    if (wave) lagSamples = Math.round(lagSamples) + wave.d;
+    // (the clocks drift apart a little — ~0.01 % — but measured over 20 s windows the lag wanders ±10 ms without a
+    // trend: a drift can't be told from that, so the whole span's mean lag is used)
+    const drift = 0;
+    // what's known: the lag at the span's middle, and how it changes through it
+    const mid = (spanA + spanB) / 200;
+    return {
+      offset: lagSamples / SR, drift, mid, conf: best.agree.length / best.tot, cover: (best.agree.length * 3) / Math.min(rec.length, ref.length) * SR,
+      span: [spanA / 100, spanB / 100], peak: best.score, n: best.tot, fine: curve[k], wave: wave ? wave.r : 0,
+    };
+  }
+  // where ref's time τ is in rec (seconds), given align()'s result: rec = τ + lag(rec), lag(t) = offset + drift·(t − mid)
+  const recTimeOf = (r, tau) => (tau + r.offset - r.drift * r.mid) / (1 - r.drift);
+  const refTimeOf = (r, t) => t - (r.offset + r.drift * (t - r.mid));
+
+  return { SR, align, recTimeOf, refTimeOf, onsets, highpass, xcorr, fft };
+})();
+if (typeof module === 'object' && module.exports) module.exports = MaiAlign; else self.MaiAlign = MaiAlign;
+
+// ======================================== as a Worker ========================================
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
+  importScripts('/video/lib/mediabunny.min.js');
+  const MB = self.Mediabunny, SR = MaiAlign.SR;
+  // a track's sound from t0 to t1 (seconds), mixed to mono and resampled to 16 kHz (linear interpolation is enough
+  // for an onset envelope); from 30 ms at the earliest — an iPhone's first AAC packets are stamped before 0, and
+  // WebKit's decoder, given one of those first, never answers
+  async function mono16k(blob, t0, t1, floor = 0.03) {
+    const input = new MB.Input({ source: new MB.BlobSource(blob), formats: MB.ALL_FORMATS });
+    try {
+      const tracks = await input.getAudioTracks();
+      let track = null;
+      for (const t of tracks) if (await t.canDecode().catch(() => false)) { track = t; break; }
+      if (!track) throw new Error('這個瀏覽器解不開這段聲音');
+      const dur = await input.computeDuration().catch(() => 0);
+      t0 = Math.max(floor, t0 || 0); t1 = Math.min(t1 == null ? Infinity : t1, dur || Infinity);
+      if (!(t1 > t0)) throw new Error('沒有聲音');
+      const out = new Float32Array(Math.ceil((t1 - t0) * SR) + 16);
+      let tmp = new Float32Array(0), acc = new Float32Array(0);
+      for await (const s of new MB.AudioSampleSink(track).samples(t0, t1)) {
+        const n = s.numberOfFrames, ch = s.numberOfChannels, rate = s.sampleRate;
+        if (!n) { s.close(); continue; }
+        if (acc.length < n) { acc = new Float32Array(n); tmp = new Float32Array(n); }
+        s.copyTo(acc, { planeIndex: 0, format: 'f32-planar' });
+        for (let c = 1; c < ch; c++) { s.copyTo(tmp, { planeIndex: c, format: 'f32-planar' }); for (let i = 0; i < n; i++) acc[i] += tmp[i]; }
+        const st = s.timestamp;
+        s.close();
+        // each output sample this one covers
+        const a = Math.max(0, Math.ceil((st - t0) * SR)), b = Math.min(out.length, Math.floor((st + n / rate - t0) * SR));
+        for (let j = a; j < b; j++) {
+          const x = (t0 + j / SR - st) * rate, i = Math.floor(x), f = x - i;
+          if (i < 0 || i + 1 >= n) continue;
+          out[j] = ((acc[i] * (1 - f) + acc[i + 1] * f) / ch);
+        }
+      }
+      return out;
+    } finally { try { input.dispose(); } catch {} }
+  }
+  self.onmessage = async (e) => {
+    const d = e.data || {};
+    try {
+      // (the clean audio from its very start: its time 0 is what the offset is about)
+      const [rec, ref] = await Promise.all([mono16k(d.file, d.start, d.end), mono16k(d.ref, 0, null, 0)]);
+      const r = MaiAlign.align(rec, ref);
+      // (back to the recording's own time)
+      const t0 = Math.max(0.03, d.start || 0);
+      if (r) { r.offset += t0; if (r.mid != null) r.mid += t0; if (r.span) r.span = r.span.map((x) => x + t0); r.refDur = ref.length / SR; }
+      self.postMessage({ id: d.id, type: 'done', result: r });
+    } catch (err) {
+      self.postMessage({ id: d.id, type: 'error', message: String((err && err.message) || err) });
+    }
+  };
+}

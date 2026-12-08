@@ -1,14 +1,23 @@
 /* ZhuyuanLoveMaimai — a maimai session filmed with a phone (the whole recording: menus, several songs, often two
    credits) into one clip per song, each from its track start screen through the play to the result screen, faded in
-   and out. All in this browser tab. Three steps:
-     1 drop recordings: each is read by assets/analyze.js (a worker: a picture about once a second, the sound's shape)
-       and assets/detect.js finds the songs in what it saw;
-     2 check every song: the monitor (the file's own <video>), the songs, the frames around each song's start and end
-       with a handle to drag (snapping to where the screen changes), the whole recording below. A handle dragged on
-       one song becomes a rule ("1.2 s before the track start screen") the others can take, and the next recording too;
-     3 export: assets/export.js (a worker) cuts each song out with Mediabunny — re-encoded with the fades, or copied
-       as it is without them — straight into a folder (Chrome, Edge) or as downloads.
-   On a server only the counts (songs, seconds) are reported. */
+   and out — or the songs of a set (KING of Performai's three) as one film with their running total. All in this
+   browser tab. Three steps:
+     1 drop recordings, or paste a YouTube link (a stream kept unlisted): each is read by assets/analyze.js (a worker:
+       a picture about once a second, the sound's shape) and assets/detect.js finds the songs in what it saw; then
+       assets/recognize.js reads each song's screens (which song, difficulty, achievement), and its clean game-size
+       audio is found on YouTube (assets/songs.js) and lined up with the recording (assets/align.js);
+     2 check every song: the monitor (the file's own <video>; with the clean audio on, it plays along), the songs with
+       what was read (a song, a difficulty, a number fixed by hand in its card), the frames around each song's start
+       and end with a handle to drag (snapping to where the screen changes), the whole recording below. A handle
+       dragged on one song becomes a rule ("1.2 s before the track start screen") the others can take, and the next
+       recording too;
+     3 export: assets/export.js (a worker) cuts each song out with Mediabunny — the song card over it (overlay.js),
+       the clean audio under it, re-encoded with the fades, or copied as it is — or makes the chosen songs one film
+       (a title card, each song with its card and the running total, a closing card with the total), straight into a
+       folder (Chrome, Edge) or as downloads.
+   A YouTube link is fetched by this site's server and passed straight to this tab (nothing kept there); the song
+   list and jackets come from it too. The recordings themselves never leave the browser; only the counts (songs,
+   seconds) are reported. */
 (() => {
   'use strict';
   const MB = window.Mediabunny, MD = window.MaiDetect;
@@ -63,6 +72,9 @@
     support.hidden = false;
   }
   const canPickFolder = typeof window.showDirectoryPicker === 'function', canPickFile = typeof window.showSaveFilePicker === 'function';
+  // how much more the private files can take (asked again on the way to step 3)
+  let room = null;
+  const checkRoom = () => { if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { room = e.quota - e.usage; if (S.step === 3) render(); }).catch(() => {}); };
   const ON_PHONE = matchMedia('(max-width: 640px)');
 
   // Safari: after a drag and drop, the next press comes as a mousedown with no pointerdown (the pointer still thought
@@ -83,7 +95,12 @@
   //      (what detect found), err, th (its thumbnails), url (for the monitor), worker }
   // song: { id, rec, start, end, ev (detect's events), sure, flags, on (to export), name, lock: { s, e } (moved by
   //      hand: rules leave it be) }
-  const S = { step: 1, recs: [], songs: [], cur: null, sel: null, running: false, hasRun: false, stop: false, auto: true, rule: loadRule(), hdr: loadHdr(), queue: [], t0: 0, dir: null };
+  // song.info: what its screens said — { sid (the song in the list), diff, type, level, ach, achText, crop, jk, sure,
+  //      screen, hand (fixed by hand) }; song.audio: its clean audio — { state ('find' | 'fetch' | 'align' | 'ok' |
+  //      'none' | 'error'), msg, cands, src, blob, al (align.js's), nudge (s, by hand), mine (a file of the user's) }
+  // out: how step 3 exports (kept in this browser) — mode 'each' | 'one', the song card, the clean audio and how loud
+  //      the recording stays under it, a film's title and whether it counts the total
+  const S = { step: 1, recs: [], songs: [], cur: null, sel: null, running: false, hasRun: false, stop: false, auto: true, rule: loadRule(), hdr: loadHdr(), out: loadOut(), queue: [], t0: 0, dir: null };
   let nextId = 1;
   const songsOf = (rec) => S.songs.filter((s) => s.rec === rec).sort((a, b) => a.start - b.start);
   const chosen = () => S.recs.flatMap((r) => songsOf(r).filter((s) => s.on));
@@ -98,19 +115,26 @@
   function saveRule() { try { localStorage.setItem('zt-maimai-rule', JSON.stringify(S.rule)); } catch {} }
   // an HDR recording faded: 'keep' (only the sound fades, the picture copied) or 'sdr' (the picture too, made SDR)
   function loadHdr() { try { return localStorage.getItem('zt-maimai-hdr') === 'keep' ? 'keep' : 'sdr'; } catch { return 'sdr'; } }
+  function loadOut() {
+    const d = { mode: 'each', badge: true, clean: true, live: 0.35, title: '', total: true };
+    try { const o = JSON.parse(localStorage.getItem('zt-maimai-out') || 'null'); if (o && typeof o === 'object') return { ...d, ...o, live: clamp(+o.live || d.live, 0, 1) }; } catch {}
+    return d;
+  }
+  function saveOut() { try { localStorage.setItem('zt-maimai-out', JSON.stringify(S.out)); } catch {} }
 
   // ---------- steps ----------
   const STEP_NAMES = ['放入毛片', '檢查每首歌', '匯出'];
   function allowed(n) {
     if (S.running) return n === 3;
     if (n === 1) return true;
-    const ready = S.recs.some((r) => r.status === 'ready'), busy = S.recs.some((r) => r.status === 'run' || r.status === 'wait');
+    const ready = S.recs.some((r) => r.status === 'ready'), busy = S.recs.some((r) => r.status === 'run' || r.status === 'wait' || r.status === 'fetch');
     if (n === 2) return ready && !busy;
     return ready && !busy && chosen().length > 0;
   }
   function goto(n) {
     if (!allowed(n)) return;
     const was = S.step;
+    if (n === 3 && was !== 3) checkRoom();
     // (leaving a finished export: the next visit to step 3 is a new one — fix a song, export it again; this one's files
     // are saved or downloaded already)
     if (was === 3 && n !== 3 && S.hasRun && !S.running) { letGo(S.queue); S.queue = []; S.hasRun = false; }
@@ -159,10 +183,70 @@
     }
     if (added) { S.auto = S.auto && !S.recs.some((r) => r.status === 'ready'); pump(); render(); }
   }
+  // a YouTube link: looked up, then fetched by this site's server and passed straight into this browser's private
+  // files (fetch.js), then read like a dropped recording. The server keeps nothing.
+  const ytForm = $('#ytForm'), ytUrl = $('#ytUrl');
+  if (ytForm) {
+    ytForm.hidden = !onServer;
+    ytForm.addEventListener('submit', (e) => { e.preventDefault(); addLink(ytUrl.value); });
+    ytUrl.addEventListener('keydown', (e) => e.stopPropagation());
+  }
+  async function addLink(raw) {
+    const url = String(raw || '').trim();
+    if (!url || S.running) return;
+    if (!/(^|\.|\/\/)(youtube\.com|youtu\.be)\//i.test(url) && !/^(www\.)?youtu/i.test(url)) { toast('請貼 YouTube 的網址（影片或直播存檔）'); return; }
+    if (S.recs.some((r) => r.link === url && r.status !== 'error')) { toast('這個網址已經加入了'); return; }
+    ytUrl.value = '';
+    const rec = { id: nextId++, file: null, name: 'YouTube 影片', status: 'fetch', p: 0, info: null, f: null, det: null, err: '', th: null, url: null, worker: null, t0: 0, link: url, got: 0, size: 0 };
+    S.recs.push(rec);
+    S.auto = S.auto && !S.recs.some((r) => r.status === 'ready');
+    render();
+    try {
+      const r = await fetch('/download/api/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+      const p = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(p.message || p.error || '找不到這部影片');
+      if (p.type !== 'video') throw new Error('請貼單一部影片或直播存檔的網址（不是清單）');
+      if (!S.recs.includes(rec)) return;
+      rec.name = p.title || rec.name; rec.dur = p.duration || 0;
+      render();
+      const name = `${Date.now().toString(36)}-${(p.title || 'youtube').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 80)}.mp4`;
+      const w = new Worker(WORKER('wFetch', 'assets/fetch.js'));
+      rec.fetcher = w;
+      const file = await new Promise((ok, no) => {
+        w.onmessage = async (e) => {
+          const d = e.data || {};
+          if (d.type === 'progress') { rec.got = d.bytes; rec.size = d.total; rec.p = d.total ? Math.min(0.999, d.bytes / d.total) : 0; tick1(rec); }
+          else if (d.type === 'done') {
+            try { const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('maimai-in'); const f = await (await dir.getFileHandle(d.name)).getFile(); ok(f); } catch (err) { no(err); }
+          } else if (d.type === 'error') no(new Error(d.message));
+        };
+        w.onerror = (e) => { e.preventDefault(); no(new Error('下載時出了問題')); };
+        w.postMessage({ url: `/download/api/pipe/${p.probe}?want=video`, name });
+      });
+      w.terminate(); rec.fetcher = null;
+      if (!S.recs.includes(rec)) return;
+      rec.file = file; rec.status = 'wait'; rec.p = 0; rec.disk = name;
+      pump(); render();
+    } catch (e) {
+      if (rec.fetcher) { rec.fetcher.terminate(); rec.fetcher = null; }
+      if (S.recs.includes(rec)) fail(rec, (e && e.message) || '下載失敗');
+    }
+  }
+  // a fetched recording's copy in the private files, gone with it
+  function dropDisk(rec) {
+    if (!rec.disk) return;
+    navigator.storage.getDirectory().then((r) => r.getDirectoryHandle('maimai-in')).then((d) => d.removeEntry(rec.disk)).catch(() => {});
+  }
+
   function removeRec(rec) {
     if (S.running) return;
+    if (rec.fetcher) { rec.fetcher.postMessage({ cancel: true }); setTimeout(() => rec.fetcher && rec.fetcher.terminate(), 1000); }
+    dropDisk(rec);
     if (rec.worker) { rec.worker.terminate(); rec.worker = null; }
     if (rec.url) URL.revokeObjectURL(rec.url);
+    if (rec.recogWorker) { rec.recogWorker.terminate(); rec.recogWorker = null; }
+    if (recogBusy === rec) { recogBusy = null; setTimeout(pumpRecog, 0); }
+    if (cardFor && cardFor.rec === rec) closeCard();
     S.recs = S.recs.filter((r) => r !== rec);
     S.songs = S.songs.filter((s) => s.rec !== rec);
     if (S.cur === rec) { S.cur = null; S.sel = null; loadMonitor(null); }
@@ -192,7 +276,7 @@
       else if (d.type === 'error') fail(rec, d.canceled ? '已取消' : readable(d.message));
     };
     w.onerror = (e) => { e.preventDefault(); fail(rec, '分析時出了問題：' + (e.message || '')); };
-    w.postMessage({ file: rec.file });
+    w.postMessage({ file: rec.file, screen: new URL(WORKER('wScreen', 'assets/screen.js'), document.baseURI).href });
     render();
   }
   // (an iPhone's HEVC: Safari, and Chrome / Edge on a Mac or a Windows PC with the hardware for it, decode it; Chrome on
@@ -224,17 +308,201 @@
     const ruled = !!(S.rule.s || S.rule.e);
     for (const d of rec.det.songs) {
       const bad = d.flags.includes('cut-start') || d.flags.includes('cut-end') || d.flags.includes('short');
-      S.songs.push({ id: nextId++, rec, start: d.start, end: d.end, ev: d.ev || {}, sure: d.sure, flags: d.flags.slice(), on: d.sure && !bad, name: '', lock: { s: false, e: false } });
+      S.songs.push({ id: nextId++, rec, start: d.start, end: d.end, ev: d.ev || {}, play: d.play || null, sure: d.sure, flags: d.flags.slice(), on: d.sure && !bad, name: '', lock: { s: false, e: false }, info: null, audio: null });
     }
+    recognize(rec);
     if (ruled) for (const s of songsOf(rec)) placeByRule(s, S.rule);
     rec.ruled = ruled && songsOf(rec).length > 0;
     pump();
-    const busy = S.recs.some((r) => r.status === 'run' || r.status === 'wait');
+    const busy = S.recs.some((r) => r.status === 'run' || r.status === 'wait' || r.status === 'fetch');
     if (!busy && S.step === 1) {
       const n = S.recs.reduce((a, r) => a + (r.status === 'ready' ? songsOf(r).length : 0), 0);
       if (S.auto && n) { S.auto = false; toast(`找到 ${n} 首歌，檢查一下開頭和結尾`); goto(2); return; }
     }
     render();
+  }
+
+  // ---------- each song's screens read: which song, difficulty, achievement (recognize.js) ----------
+  // One recording at a time, after its analysis; needs this site's server (the song list and the jackets to match).
+  const recogWait = [];
+  let recogBusy = null, renderQueued = false;
+  // (the song list re-drawn soon, once, however many results arrive)
+  function soon() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(); }); }
+  function recognize(rec) {
+    if (!onServer || !window.MaiSongs) return;
+    if (!songsOf(rec).some((s) => s.play)) return;
+    rec.recog = 'wait';
+    recogWait.push(rec);
+    pumpRecog();
+  }
+  async function pumpRecog() {
+    if (recogBusy) return;
+    const rec = recogWait.shift();
+    if (!rec) return;
+    if (!S.recs.includes(rec)) { pumpRecog(); return; }
+    recogBusy = rec; rec.recog = 'run'; rec.recogP = 0;
+    let db = null;
+    try { db = await MaiSongs.descriptors(); } catch { db = null; }
+    const finish = (state) => { rec.recog = state; if (rec.recogWorker) { rec.recogWorker.terminate(); rec.recogWorker = null; } recogBusy = null; soon(); pumpRecog(); };
+    if (!db || !S.recs.includes(rec)) { finish('skip'); return; }
+    let w;
+    try { w = new Worker(WORKER('wRecognize', 'assets/recognize.js')); } catch { finish('skip'); return; }
+    rec.recogWorker = w;
+    const songs = songsOf(rec).filter((s) => s.play);
+    w.onmessage = (e) => {
+      const d = e.data || {};
+      if (d.type === 'song') { const s = S.songs.find((x) => x.id === d.id); if (s) applyInfo(s, d.info); soon(); }
+      else if (d.type === 'progress') { rec.recogP = d.p; soon(); }
+      else if (d.type === 'done') finish('done');
+      else if (d.type === 'error') { console.warn('recognize:', d.message); finish('error'); }
+    };
+    w.onerror = (e) => { e.preventDefault(); finish('error'); };
+    w.postMessage({ file: rec.file, screen: new URL(WORKER('wScreen', 'assets/screen.js'), document.baseURI).href, db: { n: db.n, data: db.data.slice(0) },
+      songs: songs.map((s) => ({ id: s.id, cut: s.play.cut, end: s.play.end, T0: s.ev.T0, R0: s.ev.R0, R1: s.ev.R1 })) });
+  }
+  // what the screens said, into the song: the jacket's song (with this chart, when it has several), its level; a song
+  // fixed by hand stays as it is
+  function applyInfo(s, info) {
+    if (s.info && s.info.hand) return;
+    const top = info.jk[0], second = info.jk[1];
+    let song = null, sure = false;
+    if (top && top.r >= 0.5) {
+      const cands = MaiSongs.byJacket(top.k);
+      song = cands.find((x) => MaiSongs.sheet(x, info.type, info.diff || 'master')) || cands[0] || null;
+      sure = top.r >= 0.68 && (!second || top.r - second.r >= 0.08);
+    }
+    setSong(s, song, { diff: info.diff, type: info.type, sure });
+    Object.assign(s.info, {
+      ach: info.ach ? info.ach.value : null, achText: info.ach ? info.ach.text : null,
+      achSure: !!(info.ach && info.ach.conf >= 0.05 && info.ach.votes >= Math.min(2, info.ach.of)), crop: info.crop || null,
+      jk: info.jk, screen: info.screen,
+    });
+  }
+  // a song chosen for s (read, or picked by hand): its difficulty (the one read, else the hardest it has up to master),
+  // chart type (the only one it has, else the one read), level; its clean audio looked for again
+  function setSong(s, song, { diff, type, sure, hand } = {}) {
+    const prev = s.info || {};
+    const sheets = song ? song.s.map(([t, d]) => ({ type: t, diff: d })) : [];
+    const types = [...new Set(sheets.map((x) => x.type).filter((t) => t !== 'utage'))];
+    const t = types.length === 1 ? types[0] : type || prev.type || types[0] || null;
+    // (a difficulty this chart doesn't have — a pale stream makes MASTER's purple look like Re:MASTER's — becomes the
+    // nearest one it has)
+    const has = (x) => !song || sheets.some((y) => y.diff === x && (!t || y.type === t));
+    const near = { remaster: ['master', 'expert'], master: ['remaster', 'expert'], expert: ['master', 'advanced'], advanced: ['expert', 'basic'], basic: ['advanced'] };
+    let want = diff || prev.diff || null;
+    if (want && !has(want)) want = (near[want] || []).find(has) || null;
+    const d = want || (song ? ['master', 'expert', 'advanced', 'basic', 'remaster'].find(has) : null) || null;
+    const sh = song ? MaiSongs.sheet(song, t, d) : null;
+    const changed = !s.info || s.info.sid !== (song ? song.id : null);
+    s.info = { ...prev, sid: song ? song.id : null, diff: d, type: t, level: sh ? sh.level : null, sure: hand ? true : !!sure, hand: !!hand || !!prev.hand };
+    if (song && (!s.name || (changed && prev.autoName))) { s.name = song.t; s.info.autoName = true; }
+    if (changed) queueAudio(s);
+  }
+  const songOf = (s) => (s.info && s.info.sid != null && window.MaiSongs ? MaiSongs.byId(s.info.sid) : null);
+
+  // ---------- each song's clean audio: found on YouTube, lined up with the recording (align.js) ----------
+  const audioWait = [];
+  let audioBusy = false, alignW = null, alignN = 0;
+  const alignJobs = new Map();
+  function queueAudio(s) {
+    if (!songOf(s) || (s.audio && s.audio.mine)) return;
+    s.audio = { state: 'find', msg: '找原曲中…', nudge: (s.audio && s.audio.nudge) || 0 };
+    if (!audioWait.includes(s)) audioWait.push(s);
+    pumpAudio();
+  }
+  async function pumpAudio() {
+    if (audioBusy) return;
+    const s = audioWait.shift();
+    if (!s) return;
+    if (!S.songs.includes(s)) { pumpAudio(); return; }
+    audioBusy = true;
+    try { await findAudio(s); }
+    catch (e) { if (s.audio) Object.assign(s.audio, { state: 'error', msg: (e && e.message) || '找原曲時出了問題' }); }
+    audioBusy = false;
+    soon();
+    pumpAudio();
+  }
+  // the play's length, for telling the game-size upload from a longer edit
+  const playLen = (s) => (s.play && s.play.cut != null && s.play.end != null ? s.play.end - s.play.cut : Math.max(30, s.end - s.start - 20));
+  // (where it lines up has to make sense: a song's sound starts with its play — from 40 s before, an upload's own
+  // intro, to 12 s after; a noisy recording can line up by chance a minute off. The user's own file may be the whole
+  // song, so any time before)
+  const fits = (s, al, early = 40) => !(s.play && s.play.cut != null) || (al.offset >= s.play.cut - early && al.offset <= s.play.cut + 12);
+  async function findAudio(s) {
+    const song = songOf(s), a = s.audio;
+    let cands = [];
+    try { cands = await MaiSongs.sources(song, playLen(s)); }
+    catch (e) { Object.assign(a, { state: 'error', msg: e.status === 429 ? '查太多次了，晚點再試' : 'YouTube 沒有回應，晚點再試' }); return; }
+    a.cands = cands;
+    if (!cands.length) { Object.assign(a, { state: 'none', msg: 'YouTube 上找不到這首' }); return; }
+    let best = null;
+    for (const c of cands.slice(0, 3)) {
+      if (s.audio !== a || !S.songs.includes(s)) return;
+      const r = await tryAudio(s, a, c);
+      if (r && !fits(s, r.al)) continue;
+      if (r && r.al.cover >= 0.3) { best = r; break; }
+      if (r && (!best || r.al.cover > best.al.cover)) best = r;
+    }
+    if (s.audio !== a) return;
+    if (!best || best.al.cover < 0.15) { Object.assign(a, { state: 'none', msg: '找到的原曲和這段對不上' }); return; }
+    Object.assign(a, { state: 'ok', src: best.c, blob: best.blob, al: best.al, msg: '' });
+  }
+  // one candidate: its sound fetched, lined up → { c, blob, al } | null
+  async function tryAudio(s, a, c) {
+    Object.assign(a, { state: 'fetch', msg: `下載原曲：${c.title}` }); soon();
+    let blob;
+    try { blob = await MaiSongs.audio(c.id); } catch { return null; }
+    Object.assign(a, { state: 'align', msg: '對齊時間軸中…' }); soon();
+    const al = await alignSong(s, blob).catch(() => null);
+    return al && al.span ? { c, blob, al } : null;
+  }
+  function alignSong(s, blob) {
+    if (!alignW) {
+      alignW = new Worker(WORKER('wAlign', 'assets/align.js'));
+      alignW.onmessage = (e) => { const d = e.data || {}, j = alignJobs.get(d.id); if (!j) return; alignJobs.delete(d.id); if (d.type === 'done') j.ok(d.result); else j.no(new Error(d.message)); };
+      alignW.onerror = (e) => { e.preventDefault(); for (const j of alignJobs.values()) j.no(new Error('align')); alignJobs.clear(); alignW = null; };
+    }
+    const id = ++alignN;
+    return new Promise((ok, no) => {
+      alignJobs.set(id, { ok, no });
+      alignW.postMessage({ id, file: s.rec.file, start: s.start, end: s.end, ref: blob });
+    });
+  }
+  // another upload chosen, or the user's own file
+  async function useSource(s, c) {
+    const a = { state: 'fetch', msg: '', nudge: 0, cands: s.audio ? s.audio.cands : [] };
+    s.audio = a; soon();
+    const r = await tryAudio(s, a, c);
+    if (s.audio !== a) return;
+    if (!r) Object.assign(a, { state: 'error', msg: '這個沒辦法用，換一個試試' });
+    else { const good = r.al.cover >= 0.15 && fits(s, r.al, 600); Object.assign(a, { state: good ? 'ok' : 'none', src: c, blob: r.blob, al: r.al, msg: good ? '' : '這個和這段對不上' }); }
+    soon();
+  }
+  async function useFile(s, file) {
+    const a = { state: 'align', msg: '對齊時間軸中…', nudge: 0, cands: s.audio ? s.audio.cands : [], mine: true };
+    s.audio = a; soon();
+    const al = await alignSong(s, file).catch(() => null);
+    if (s.audio !== a) return;
+    if (!al || !al.span || al.cover < 0.15 || !fits(s, al, 600)) Object.assign(a, { state: 'none', msg: '這個檔案和這段對不上' });
+    else Object.assign(a, { state: 'ok', src: { title: file.name, channel: '你的檔案' }, blob: file, al, msg: '' });
+    soon();
+  }
+  // where the clean audio plays in the recording: from where both have it to where either stops, inside the play
+  function cleanSpan(s) {
+    const a = s.audio;
+    if (!a || a.state !== 'ok' || !a.al) return null;
+    const off = a.al.offset + (a.nudge || 0), refStart = off, refEnd = off + (a.al.refDur || 0);
+    const pa = s.play && s.play.cut != null ? s.play.cut - 1.5 : s.start, pb = s.play && s.play.end != null ? s.play.end + 2 : s.end;
+    const A = Math.max(refStart, pa, s.start), B = Math.min(refEnd || Infinity, pb, s.end);
+    return B - A > 10 ? { offset: off, a: A, b: B } : null;
+  }
+  // the recording's loudness over a stretch (rms, from the analysis' 25-a-second levels)
+  function recRms(rec, a, b) {
+    const au = rec.f && rec.f.audio;
+    if (!au) return 0.1;
+    let s = 0, n = 0;
+    for (let m = Math.max(0, Math.floor(a * au.hz)); m < Math.min(au.n, Math.ceil(b * au.hz)); m++) { s += 10 ** (au.rms[m] / 10); n++; }
+    return n ? Math.sqrt(s / n) : 0.1;
   }
 
   // thumbnails: pages of 32 × 32 in canvases, drawn from by the strips, the list and the outputs
@@ -277,6 +545,7 @@
   function recMeta(rec) {
     const i = rec.info, v = i && i.video, parts = [];
     if (rec.status === 'ready') parts.push(songsOf(rec).length ? `找到 ${songsOf(rec).length} 首歌` : '沒有找到歌');
+    if (rec.status === 'ready' && rec.recog === 'run') parts.push(`辨識歌名中 ${Math.round((rec.recogP || 0) * 100)}%`);
     if (i) {
       parts.push(fmtDur(i.duration));
       if (v) parts.push(`${v.width}×${v.height}`, CODEC[v.codec] || (v.codec || '').toUpperCase());
@@ -291,16 +560,17 @@
     $('#sources').replaceChildren(...S.recs.map((rec, k) => {
       const meta = rec.status === 'error' ? el('span', { class: 'src-meta bad', text: rec.err, title: rec.err })
         : rec.status === 'run' ? el('span', { class: 'src-meta' }, '分析中 ', el('b', { class: 'src-p', text: `${Math.floor(rec.p * 100)}%` }), rec.info ? `・${fmtDur(rec.info.duration)}` : '')
+        : rec.status === 'fetch' ? el('span', { class: 'src-meta' }, '從 YouTube 下載中 ', el('b', { class: 'src-p', text: rec.size ? `${Math.floor(rec.p * 100)}%` : fmtBytes(rec.got || 0) }), rec.size ? `・${fmtBytes(rec.size)}` : '')
         : rec.status === 'wait' ? el('span', { class: 'src-meta', text: '等待分析' })
         : el('span', { class: 'src-meta', text: recMeta(rec), title: recMeta(rec) });
       return el('li', { class: 'src', 'data-id': rec.id },
         el('span', { class: 'src-no', text: k + 1 }),
         el('span', { class: 'src-text' },
           el('span', { class: 'src-name', text: rec.name, title: rec.name }), meta,
-          rec.status === 'run' ? el('div', { class: 'progress' }, el('span', { class: 'src-bar', style: `width:${(rec.p * 100).toFixed(1)}%` })) : null),
+          rec.status === 'run' || rec.status === 'fetch' ? el('div', { class: 'progress' }, el('span', { class: 'src-bar', style: `width:${(rec.p * 100).toFixed(1)}%` })) : null),
         el('button', { type: 'button', class: 'icon-btn', 'aria-label': `移除 ${rec.name}`, title: '移除', text: '×', onclick: () => removeRec(rec) }));
     }));
-    const busy = S.recs.filter((r) => r.status === 'run' || r.status === 'wait').length, songs = S.recs.reduce((a, r) => a + (r.status === 'ready' ? songsOf(r).length : 0), 0);
+    const busy = S.recs.filter((r) => r.status === 'run' || r.status === 'wait' || r.status === 'fetch').length, songs = S.recs.reduce((a, r) => a + (r.status === 'ready' ? songsOf(r).length : 0), 0);
     $('#note1').textContent = !n ? '還沒有加入影片。' : busy ? `分析中…（${n} 支）` : `${n} 支・找到 ${songs} 首歌`;
     $('#next1').disabled = !allowed(2);
   }
@@ -310,7 +580,7 @@
     const row = $(`.src[data-id="${rec.id}"]`);
     if (!row) return;
     const p = $('.src-p', row), bar = $('.src-bar', row);
-    if (p) setText(p, `${Math.floor(rec.p * 100)}%`);
+    if (p) setText(p, rec.status === 'fetch' && !rec.size ? fmtBytes(rec.got || 0) : `${Math.floor(rec.p * 100)}%`);
     if (bar) bar.style.width = `${(rec.p * 100).toFixed(1)}%`;
   }
 
@@ -340,9 +610,11 @@
     stopAt = null; // (看開頭 / 看結尾 of the song before: playing on from this one's start instead)
     if (song.rec !== S.cur) { S.cur = song.rec; loadMonitor(song.rec); }
     S.sel = song.id;
+    if (cardFor && cardFor !== song) closeCard();
     recenter(song);
     seek(at != null ? at : song.start);
     renderEdit();
+    if (!vid.paused) previewSync();
     const row = $(`.song[data-id="${song.id}"]`);
     if (row) row.scrollIntoView({ block: 'nearest' });
   }
@@ -355,8 +627,11 @@
     $('#recs').replaceChildren(...(ready.length > 1 ? ready.map((r) => el('button', { type: 'button', class: `rec-tab${r === rec ? ' on' : ''}`, title: r.name, onclick: () => pickRec(r) },
       el('span', { text: r.name }), el('b', { text: `${songsOf(r).length} 首` }))) : []));
     setText($('#songsTitle'), songs.length ? `找到 ${songs.length} 首` : '沒有找到歌');
-    setText($('#songsSub'), rec && rec.ruled ? '已照你上次的習慣調整' : rec && songs.some((s) => !s.sure) ? '灰色的不太確定，請看一下' : '');
-    $('#slist').replaceChildren(...(songs.length ? songs.map((s) => songRow(s)) : [el('li', { class: 'slist-empty', text: rec && rec.f && !rec.f.video && !rec.f.audio ? '這支影片讀不到畫面和聲音' : '沒有自動找到。播到歌開始的地方，按「＋ 在播放位置加一首」' })]));
+    const reading = rec && (rec.recog === 'run' || rec.recog === 'wait'), finding = songs.some((s) => s.audio && /find|fetch|align/.test(s.audio.state));
+    setText($('#songsSub'), reading ? `辨識歌名中 ${Math.round((rec.recogP || 0) * 100)}%` : finding ? '正在找原曲…' : rec && rec.ruled ? '已照你上次的習慣調整' : rec && songs.some((s) => !s.sure) ? '灰色的不太確定，請看一下' : '');
+    // (not while a song's name is being typed: what's read arrives any time, and would take the typing with it)
+    const typing = document.activeElement && document.activeElement.classList.contains('song-name') && $('#slist').contains(document.activeElement);
+    if (!typing) $('#slist').replaceChildren(...(songs.length ? songs.map((s) => songRow(s)) : [el('li', { class: 'slist-empty', text: rec && rec.f && !rec.f.video && !rec.f.audio ? '這支影片讀不到畫面和聲音' : '沒有自動找到。播到歌開始的地方，按「＋ 在播放位置加一首」' })]));
     const on = chosen();
     $('#note2').replaceChildren(...(on.length ? ['勾選 ', el('b', { text: `${on.length} 首` }), `・共 ${fmtDur(on.reduce((a, s) => a + s.end - s.start, 0))}`] : ['還沒有勾選要匯出的歌']));
     $('#next2').disabled = !on.length;
@@ -365,14 +640,45 @@
     $('#edges').classList.toggle('none', !sel);
     renderRule();
     drawAll();
+    renderPreviewBtn();
+    // (the open card follows what's read or found — not while something in it is being typed)
+    if (cardFor && !card.hidden && !(card.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName))) renderCard();
   }
-  function songRow(s) {
+  // the song's jacket when it's known, else its track start screen
+  function songPic(s) {
+    const song = songOf(s);
+    if (song) return el('img', { class: 'song-jk', src: MaiSongs.jacketUrl(song), alt: '', width: 72, height: 72, loading: 'lazy', decoding: 'async' });
     const cv = el('canvas', { width: 128, height: 72, 'aria-hidden': 'true' });
     drawThumb(cv, s.rec, listThumb(s));
+    return cv;
+  }
+  // what was read: the difficulty and level, the achievement, whether the clean audio is there
+  function songFacts(s) {
+    const i = s.info, out = [], d = i && i.diff && window.MaiSongs ? MaiSongs.DIFF[i.diff] : null;
+    if (d) out.push(el('b', { class: `diff d-${i.diff}`, text: `${d.short}${i.level ? ` ${i.level}` : ''}` }));
+    if (i && i.ach != null) out.push(el('span', { class: `ach${i.achSure || i.hand ? '' : ' unsure'}`, text: `${i.ach.toFixed(4)}%` }));
+    const a = s.audio;
+    if (a) {
+      const busy = a.state === 'find' || a.state === 'fetch' || a.state === 'align';
+      out.push(el('span', { class: `au au-${busy ? 'busy' : a.state}`, title: a.state === 'ok' ? `原曲：${a.src ? a.src.title : ''}` : a.msg || '', text: a.state === 'ok' ? '♪原曲' : busy ? '♪…' : '♪無' }));
+    }
+    return out;
+  }
+  // the pencil that opens a song's card
+  function editBtn(s) {
+    const b = el('button', { type: 'button', class: 'icon-btn edit', 'aria-label': `第 ${numberOf(s)} 首的歌曲資訊`, title: '歌曲、難度、達成率、原曲', onclick: () => openCard(s) });
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
+    return b;
+  }
+  function songRow(s) {
+    const cv = songPic(s);
+    const unsureSong = s.info && s.info.sid != null && !s.info.sure && !s.info.hand;
     const flag = !s.sure ? '可能是一首歌？' : s.flags.includes('cut-start') ? '開頭被切到' : s.flags.includes('cut-end') ? '結尾被切到'
-      : s.flags.includes('short') ? '可能中途跳過' : s.flags.includes('long') ? '長曲？還是兩首' : '';
+      : s.flags.includes('short') ? '可能中途跳過' : s.flags.includes('long') ? '長曲？還是兩首'
+        : unsureSong ? '歌名不太確定，點 ✎ 確認' : s.info && s.info.ach != null && !s.info.achSure && !s.info.hand ? '達成率不太確定，點 ✎ 確認' : '';
     const name = el('input', { class: 'song-name', type: 'text', value: s.name, placeholder: `第 ${numberOf(s)} 首`, 'aria-label': `第 ${numberOf(s)} 首的名稱（檔名用）`, maxlength: '80', spellcheck: 'false' });
-    name.addEventListener('input', () => { s.name = name.value; });
+    name.addEventListener('input', () => { s.name = name.value; if (s.info) s.info.autoName = false; });
+    name.addEventListener('blur', () => soon());
     name.addEventListener('keydown', (e) => {
       // (not the Enter / Escape that picks or drops a 注音 candidate)
       if (!e.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === 'Escape')) name.blur();
@@ -381,19 +687,170 @@
     const box = el('input', { type: 'checkbox', 'aria-label': `匯出第 ${numberOf(s)} 首` });
     box.checked = s.on;
     box.addEventListener('change', () => { s.on = box.checked; if (s.on) s.sure = true; renderEdit(); focusRow(s); });
+    const facts = songFacts(s);
     return el('li', { class: `song${s.id === S.sel ? ' sel' : ''}${s.on ? '' : ' off'}`, 'data-id': s.id, onclick: (e) => { if (!e.target.closest('input, button')) pickSong(s); } },
       box, cv,
       el('span', { class: 'song-text' }, name,
-        el('span', { class: 'song-sub' }, el('b', { text: fmtDur(s.end - s.start) }), `・${fmtDur(s.start)} → ${fmtDur(s.end)}`),
+        el('span', { class: 'song-sub' }, ...facts, el('span', { class: 'song-time' }, el('b', { text: fmtDur(s.end - s.start) }), `・${fmtDur(s.start)}`)),
         flag ? el('span', { class: 'song-flag', text: flag }) : null),
+      window.MaiSongs && onServer ? editBtn(s) : null,
       el('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除第 ${numberOf(s)} 首`, title: '刪除', text: '×', onclick: () => removeSong(s) }));
   }
+
+  // ---------- a song's card: which song, difficulty, achievement, its clean audio and timing ----------
+  const card = $('#songCard');
+  let cardFor = null;
+  function openCard(s) {
+    cardFor = s;
+    if (S.sel !== s.id) pickSong(s);
+    renderCard(true);
+    card.hidden = false;
+    const q = $('.sc-search', card);
+    if (q && !(s.info && s.info.sid != null)) q.focus({ preventScroll: true });
+  }
+  function closeCard() { card.hidden = true; cardFor = null; stopPreview(); }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !card.hidden && !e.isComposing) { e.preventDefault(); closeCard(); } });
+  function renderCard(fresh) {
+    const s = cardFor;
+    if (!s || !S.songs.includes(s)) { closeCard(); return; }
+    // (the search box keeps what's being typed when the card is drawn again)
+    const old = $('.sc-search', card), typed = !fresh && old ? old.value : '';
+    const song = songOf(s), i = s.info || {}, a = s.audio;
+    const results = el('ol', { class: 'sc-results', 'aria-label': '搜尋結果' });
+    const q = el('input', { class: 'sc-search', type: 'search', placeholder: '搜尋歌名或歌手', value: typed, 'aria-label': '搜尋歌名或歌手', spellcheck: 'false' });
+    const fill = () => {
+      const list = q.value.trim() ? MaiSongs.search(q.value, 6) : [];
+      results.replaceChildren(...list.map((x) => el('li', {},
+        el('button', { type: 'button', class: 'sc-hit', onclick: () => { setSong(s, x, { hand: true, diff: i.diff, type: i.type }); q.value = ''; renderCard(true); soon(); } },
+          el('img', { src: MaiSongs.jacketUrl(x), alt: '', width: 36, height: 36, loading: 'lazy' }),
+          el('span', {}, el('b', { text: x.t }), el('small', { text: x.a }))))));
+      results.hidden = !list.length;
+    };
+    q.addEventListener('input', fill);
+    q.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) { const b = $('.sc-hit', results); if (b) b.click(); } });
+    // the song now
+    const now = song ? el('div', { class: 'sc-now' },
+      el('img', { src: MaiSongs.jacketUrl(song), alt: '', width: 56, height: 56 }),
+      el('span', {}, el('b', { text: song.t }), el('small', { text: song.a }), !i.sure && !i.hand ? el('em', { text: '不太確定，請確認是這首' }) : null))
+      : el('div', { class: 'sc-now none', text: i.screen === false ? '看不到遊戲畫面，請搜尋這首歌' : '還不知道是哪首，請搜尋' });
+    // difficulty and chart type (only what the song has)
+    const sheets = song ? song.s.map(([t, d, level]) => ({ t, d, level })) : [];
+    const diffs = el('div', { class: 'seg sc-diff', role: 'radiogroup', 'aria-label': '難度' }, ...MaiSongs.ORDER.map((d) => {
+      const has = !song || sheets.some((x) => x.d === d);
+      const b = el('button', { type: 'button', class: `d-${d}${i.diff === d ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i.diff === d), disabled: !has, text: MaiSongs.DIFF[d].short, onclick: () => { setSong(s, song, { diff: d, type: i.type, hand: true }); renderCard(); soon(); } });
+      return b;
+    }));
+    const types = [...new Set(sheets.map((x) => x.t).filter((t) => t !== 'utage'))];
+    const typeSeg = types.length > 1 ? el('div', { class: 'seg sc-type', role: 'radiogroup', 'aria-label': '譜面' }, ...types.map((t) => el('button', { type: 'button', class: i.type === t ? 'on' : '', role: 'radio', 'aria-checked': String(i.type === t), text: t === 'dx' ? 'でらっくす' : 'スタンダード', onclick: () => { setSong(s, song, { diff: i.diff, type: t, hand: true }); renderCard(); soon(); } }))) : null;
+    // the achievement, and the number as the screen showed it
+    const ach = el('input', { class: 'sc-ach', type: 'text', inputmode: 'decimal', value: i.ach != null ? i.ach.toFixed(4) : '', placeholder: '例如 99.5000', 'aria-label': '達成率', maxlength: '8' });
+    ach.addEventListener('keydown', (e) => e.stopPropagation());
+    ach.addEventListener('change', () => {
+      const v = parseFloat(ach.value.replace(/[^\d.]/g, ''));
+      s.info = { ...(s.info || {}), ach: v >= 0 && v <= 101 ? Math.round(v * 1e4) / 1e4 : null, achSure: true, hand: true };
+      ach.value = s.info.ach != null ? s.info.ach.toFixed(4) : '';
+      soon();
+    });
+    const crop = i.crop ? (() => { const c = el('canvas', { class: 'sc-crop', width: i.crop.width, height: i.crop.height, title: '結算畫面上的數字' }); c.getContext('2d').drawImage(i.crop, 0, 0); return c; })() : null;
+    // the clean audio
+    const busy = a && (a.state === 'find' || a.state === 'fetch' || a.state === 'align');
+    const src = a && a.state === 'ok' && a.src ? el('span', { class: 'sc-src', title: a.src.title }, el('b', { text: a.src.title }), el('small', { text: a.src.channel || '' }))
+      : el('span', { class: `sc-src muted${busy ? ' busy' : ''}`, text: a ? a.msg || (a.state === 'none' ? '沒有原曲' : '') : song ? '' : '先選好歌' });
+    const pickFile = el('input', { type: 'file', accept: 'audio/*,video/*,.mp3,.m4a,.flac,.wav,.ogg,.opus', hidden: true });
+    pickFile.addEventListener('change', () => { const f = pickFile.files[0]; if (f) useFile(s, f); pickFile.value = ''; });
+    const others = a && a.cands && a.cands.length ? el('select', { class: 'sc-pick', 'aria-label': '換一個原曲' },
+      el('option', { value: '', text: '換一個…' }), ...a.cands.map((c, k) => el('option', { value: String(k), text: `${c.title}（${c.channel}）` }))) : null;
+    if (others) others.addEventListener('change', () => { const c = a.cands[+others.value]; if (c) useSource(s, c); });
+    // a YouTube link of the user's choosing
+    const link = el('input', { class: 'sc-link', type: 'url', placeholder: '或貼 YouTube 網址', 'aria-label': '原曲的 YouTube 網址', spellcheck: 'false', autocomplete: 'off' });
+    link.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key !== 'Enter' || e.isComposing) return;
+      const m = /(?:youtu\.be\/|[?&]v=|\/(?:live|shorts|embed)\/)([\w-]{11})/.exec(link.value);
+      if (!m) { toast('這不是 YouTube 影片的網址'); return; }
+      useSource(s, { id: m[1], title: link.value.trim(), channel: 'YouTube', kind: 'other' });
+    });
+    const off = a && a.state === 'ok' ? (a.nudge || 0) : 0;
+    const nudge = (d) => { if (!s.audio || s.audio.state !== 'ok') return; s.audio.nudge = Math.round(((s.audio.nudge || 0) + d) * 1000) / 1000; renderCard(); if (S.preview && !vid.paused) previewSync(); };
+    card.replaceChildren(
+      el('div', { class: 'sc-head' }, el('b', { text: `第 ${numberOf(s)} 首` }), el('button', { type: 'button', class: 'icon-btn', 'aria-label': '關閉', text: '×', onclick: closeCard })),
+      el('div', { class: 'sc-body' },
+        el('div', { class: 'sc-row sc-song' }, now, el('div', { class: 'sc-find' }, q, results)),
+        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '難度' }), diffs, typeSeg),
+        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '達成率' }), ach, el('span', { class: 'sc-unit', text: '%' }), crop),
+        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '原曲' }), src, others),
+        el('div', { class: 'sc-row sc-linkrow' }, el('span', { class: 'sc-label' }),
+          el('button', { type: 'button', class: 'btn small ghost', text: '用我的檔案…', onclick: () => pickFile.click(), disabled: !song && !s.audio }), pickFile, link),
+        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '對時' }),
+          ...[-0.05, -0.01].map((d) => el('button', { type: 'button', class: 'btn small', text: `−${-d * 1000}`, 'aria-label': `提早 ${-d * 1000} 毫秒`, disabled: !(a && a.state === 'ok'), onclick: () => nudge(d) })),
+          el('b', { class: 'sc-off', text: `${off >= 0 ? '+' : '−'}${Math.abs(off * 1000).toFixed(0)} ms` }),
+          ...[0.01, 0.05].map((d) => el('button', { type: 'button', class: 'btn small', text: `+${d * 1000}`, 'aria-label': `延後 ${d * 1000} 毫秒`, disabled: !(a && a.state === 'ok'), onclick: () => nudge(d) })),
+          el('button', { type: 'button', class: 'btn small primary', text: '▶ 試聽', disabled: !(a && a.state === 'ok'), onclick: () => tryListen(s) }))));
+    results.hidden = true;
+    if (typed) fill();
+  }
+  // listen: from the music's start (or where the monitor is, inside it) with the clean audio on
+  function tryListen(s) {
+    const span = cleanSpan(s);
+    if (!span) return;
+    S.preview = true; renderPreviewBtn();
+    const t = nowT();
+    seek(t >= span.a && t < span.b - 3 ? t : span.a + 2);
+    if (muteBtn && vid.muted) muteBtn.click();
+    play();
+  }
+
+  // ---------- the clean audio on the monitor: played along with the video (Web Audio), the video's own sound low ----------
+  let actx = null, pNode = null, pGain = null;
+  const decoded = new WeakMap();
+  function bufferOf(blob) {
+    if (!decoded.has(blob)) decoded.set(blob, blob.arrayBuffer().then((b) => actx.decodeAudioData(b)));
+    return decoded.get(blob);
+  }
+  function stopPreview() { if (pNode) { try { pNode.stop(); } catch {} pNode.disconnect(); pNode = null; } }
+  function previewSync() {
+    stopPreview();
+    vid.volume = S.preview ? Math.max(0.05, S.out.live) : 1;
+    const s = selSong();
+    if (!S.preview || vid.paused || !s || !s.audio || s.audio.state !== 'ok') return;
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); pGain = actx.createGain(); pGain.connect(actx.destination); } catch { return; } }
+    if (actx.state === 'suspended') actx.resume().catch(() => {});
+    const span = cleanSpan(s), blob = s.audio.blob;
+    if (!span) return;
+    bufferOf(blob).then((buf) => {
+      if (vid.paused || !S.preview || selSong() !== s || (s.audio && s.audio.blob) !== blob) return;
+      stopPreview();
+      const t = vid.currentTime, node = actx.createBufferSource();
+      node.buffer = buf; node.playbackRate.value = vid.playbackRate;
+      node.connect(pGain);
+      // (the clean audio only where it plays in the export: its span)
+      const from = Math.max(t, span.a), until = span.b, now = actx.currentTime;
+      if (until <= from) return;
+      node.start(now + (from - t) / vid.playbackRate, from - span.offset, until - from);
+      pNode = node;
+    }, () => {});
+  }
+  vid.addEventListener('play', previewSync);
+  vid.addEventListener('pause', stopPreview);
+  vid.addEventListener('seeked', () => { if (!vid.paused) previewSync(); });
+  vid.addEventListener('ratechange', () => { if (!vid.paused) previewSync(); });
+  const cleanBtn = $('#cleanBtn');
+  function renderPreviewBtn() {
+    if (!cleanBtn) return;
+    const s = selSong(), ok = !!(s && s.audio && s.audio.state === 'ok');
+    cleanBtn.hidden = !window.MaiSongs || !onServer;
+    cleanBtn.classList.toggle('on', !!S.preview);
+    cleanBtn.setAttribute('aria-pressed', String(!!S.preview));
+    cleanBtn.title = S.preview ? '原曲：開（點一下關掉）' : ok ? '原曲：關（點一下疊上原曲試聽）' : '這首還沒有原曲';
+  }
+  if (cleanBtn) cleanBtn.addEventListener('click', () => { S.preview = !S.preview; renderPreviewBtn(); if (!vid.paused) previewSync(); else { stopPreview(); vid.volume = S.preview ? Math.max(0.05, S.out.live) : 1; } });
   // (the row's checkbox focused again after the list is rebuilt, else the add button: a keyboard keeps its place)
   function focusRow(s) {
     const b = s && $(`.song[data-id="${s.id}"] input[type=checkbox]`);
     (b || $('#addSong')).focus({ preventScroll: true });
   }
   function removeSong(s) {
+    if (cardFor === s) closeCard();
     const songs = songsOf(s.rec), i = songs.indexOf(s), n = numberOf(s), next = songs[i + 1] || songs[i - 1];
     S.songs = S.songs.filter((x) => x !== s);
     if (S.sel === s.id) { S.sel = next ? next.id : null; recenter(next); }
@@ -413,7 +870,7 @@
     if (prev && t < prev.end) { toast(`這裡已經是第 ${numberOf(prev)} 首了`); pickSong(prev, t); return; }
     const start = Math.max(t, prev ? prev.end + 0.5 : 0), end = Math.min(start + 150, next ? next.start - 0.5 : rec.info.duration);
     if (end - start < 5) { toast('這裡沒有空間加一首'); return; }
-    const s = { id: nextId++, rec, start, end, ev: {}, sure: true, flags: [], on: true, name: '', lock: { s: true, e: true } };
+    const s = { id: nextId++, rec, start, end, ev: {}, play: null, sure: true, flags: [], on: true, name: '', lock: { s: true, e: true }, info: null, audio: null };
     S.songs.push(s);
     pickSong(s);
     toast(`加了第 ${numberOf(s)} 首：把結尾拉到結算畫面離開之前`);
@@ -795,9 +1252,12 @@
   });
 
   // ---------- step 3: export ----------
-  function settings() { return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep' }; }
+  function settings() {
+    return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, total: S.out.total };
+  }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
-  // file names: the typed name, else the recording's name and the song's number; no two the same in one export
+  // file names: the typed name (the song's title once it's known), else the recording's name and the song's number;
+  // no two the same in one export
   function namesFor(list) {
     const used = new Set();
     return list.map((s) => {
@@ -808,50 +1268,94 @@
       return n;
     });
   }
+  const filmName = (list) => `${sanitize(S.out.title.trim() || (list[0] ? list[0].rec.name.replace(/\.[^.]+$/, '') + ' 合輯' : '合輯'))}.mp4`;
+  // what's drawn on the picture forces it to be made again (SDR); a film always is
+  const drawsOn = (st) => st.mode === 'one' || st.badge;
+  const hasClean = (s) => !!(s.audio && s.audio.state === 'ok' && cleanSpan(s));
   function renderStep3() {
     if (S.step !== 3) return;
-    const st = settings(), list = S.running || S.hasRun ? S.queue.map((j) => j.song) : chosen();
+    const st = settings(), list = S.running || S.hasRun ? S.queue.flatMap((j) => j.songs) : chosen();
     $('#step3').classList.toggle('running', S.running);
-    // HDR: a page can pass an HDR frame on but not change it (drawn, to be faded, it becomes SDR), so an HDR song
-    // fades its picture as SDR, or stays HDR with its picture copied and only its sound faded
-    const fade = st.fade > 0, nHdr = list.filter(isHdr).length, keep = fade && st.keepHdr && nHdr > 0;
-    const copy = !fade || (keep && nHdr === list.length); // every picture copied
+    const one = st.mode === 'one';
+    // the settings shown as they are
+    for (const i of $$('input[name=omode]')) { i.checked = i.value === st.mode; i.disabled = S.running; }
+    for (const i of $$('input[name=badge]')) { i.checked = i.value === (st.badge ? 'on' : 'off'); i.disabled = S.running || !window.MaiSongs; }
+    for (const i of $$('input[name=clean]')) { i.checked = i.value === (st.clean ? 'on' : 'off'); i.disabled = S.running; }
+    $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || !st.clean;
+    setText($('#liveVal'), `${Math.round(st.live * 100)}%`);
+    $('#filmSet').hidden = !one;
+    if (document.activeElement !== $('#ktitle')) $('#ktitle').value = st.title;
+    for (const i of $$('input[name=total]')) { i.checked = i.value === (st.total ? 'on' : 'off'); i.disabled = S.running; }
+    const nClean = list.filter(hasClean).length, nAud = list.filter((x) => x.audio).length;
+    setText($('#cleanNote'), !nAud ? '' : nClean === list.length ? (list.length > 1 ? '每首都找到了' : '找到了') : `${nClean} / ${list.length} 首有原曲`);
+    // HDR: a page can pass an HDR frame on but not change it (drawn — faded, a card on it — it becomes SDR), so an HDR
+    // song is made SDR, or stays HDR with its picture copied when only its sound changes
+    const fade = st.fade > 0, nHdr = list.filter(isHdr).length, draws = drawsOn(st), keep = !draws && fade && st.keepHdr && nHdr > 0;
+    const copy = !draws && (!fade || (keep && nHdr === list.length)); // every picture copied
     for (const i of $$('input[name=res]')) i.disabled = copy || S.running;
     for (const i of $$('input[name=fade]')) i.disabled = S.running;
-    // whether these songs are HDR (the recordings: one, or more); without a fade they stay so, whatever was chosen
     const many = new Set(list.map((s) => s.rec)).size > 1;
     $('#hdrTag').hidden = !nHdr;
     setText($('#hdrTag'), nHdr === list.length ? (many ? '都是 HDR' : '這支是 HDR') : `${nHdr} 首是 HDR`);
     $('#hdrSeg').hidden = !nHdr;
-    for (const i of $$('input[name=hdr]')) { i.checked = i.value === (fade ? S.hdr : 'keep'); i.disabled = !fade || S.running; }
+    for (const i of $$('input[name=hdr]')) { i.checked = i.value === (draws ? 'sdr' : fade ? S.hdr : 'keep'); i.disabled = draws || !fade || S.running; }
     $('#hdrNone').hidden = !!nHdr;
     setText($('#hdrNone'), many ? '都不是 HDR' : '這支不是 HDR');
     const big = list.some((s) => s.rec.info && s.rec.info.video && Math.min(s.rec.info.video.width, s.rec.info.video.height) > (st.maxShort || 1e9));
     const line = (cls, ...words) => el('li', { class: cls }, el('span', {}, ...words));
-    const lines = [line(null, el('b', { text: `${list.length} 首` }), '，每首一個 MP4')];
-    if (!fade) lines.push(line(null, '不重新壓縮：', el('b', { text: nHdr ? '原畫質、保留 HDR、幾秒就好' : '原畫質、幾秒就好' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
-    else if (copy) {
-      lines.push(line(null, `只淡入淡出聲音（${st.fade} 秒），畫面不重新壓縮：`, el('b', { text: '保留 HDR、幾秒就好' })));
-      lines.push(line(null, '開頭會從最近的關鍵影格開始（早一點點）'));
+    const lines = [one ? line(null, el('b', { text: `${list.length} 首合成一部` }), st.total ? '，開頭和結尾有標題卡，右上角顯示累計總分' : '') : line(null, el('b', { text: `${list.length} 首` }), '，每首一個 MP4')];
+    const noAch = list.filter((x) => !(x.info && x.info.ach != null));
+    if (one && st.total && noAch.length) lines.push(line('warn', `第 ${noAch.map(numberOf).join('、')} 首還沒有達成率，總分不會顯示（在歌曲資訊裡填）`));
+    // (read but not sure — a camera that moved, hands over the screen: worth a look before it's drawn or added up)
+    const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (one && st.total && x.info.ach != null && !x.info.achSure)));
+    if (guessed.length) lines.push(line('warn', `第 ${guessed.map(numberOf).join('、')} 首的${one && st.total ? '歌名或達成率' : '歌名'}是猜的，請在歌曲資訊（✎）裡看一下`));
+    if (st.badge) lines.push(line(null, '左上角放', el('b', { text: '歌名、難度' }), list.some((x) => !songOf(x)) ? '（還不知道歌名的就不放）' : ''));
+    if (st.clean) lines.push(line(nClean < list.length ? 'warn' : null, nClean ? `疊上原曲（${nClean === list.length ? '每首' : `${nClean} 首`}），現場聲音留 ${Math.round(st.live * 100)}%` : '還沒有找到原曲，會用錄到的聲音'));
+    if (copy) {
+      if (!fade) lines.push(line(null, '畫面不重新壓縮：', el('b', { text: nHdr ? '原畫質、保留 HDR' : '原畫質' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
+      else lines.push(line(null, `只淡入淡出聲音（${st.fade} 秒），畫面不重新壓縮：`, el('b', { text: '保留 HDR' })));
     } else {
-      lines.push(line(null, `前後 ${st.fade} 秒淡入淡出，`, el('b', { text: big ? `縮成 ${st.maxShort}p` : '維持原解析度' }), '重新壓縮（H.264）'));
+      lines.push(line(null, fade ? `前後 ${st.fade} 秒淡入淡出，` : '', el('b', { text: big ? `縮成 ${st.maxShort}p` : '維持原解析度' }), '，重新壓縮（H.264）'));
       if (keep) lines.push(line(null, `HDR 的 ${nHdr} 首只淡聲音，畫面`, el('b', { text: '保留 HDR' })));
       else if (nHdr) lines.push(line('warn', 'HDR 會轉成 SDR（瀏覽器還不能修改 HDR 畫面），顏色可能和手機上不同'));
     }
-    lines.push(line(null, canPickFolder && list.length > 1 ? '選一個資料夾，直接存進去' : canPickFile && list.length === 1 ? '選擇存放的位置，直接存進去' : '做好一首就下載一首'));
+    const outs = one ? 1 : list.length, picked = (canPickFolder && outs > 1) || (canPickFile && outs === 1);
+    lines.push(line(null, picked ? (outs > 1 ? '選一個資料夾，直接存進去' : '選擇存放的位置，直接存進去') : '做好一個就下載一個'));
+    // (without a save picker each file is made in the browser's private files, or in memory when they can't take it —
+    // export.js's guess, the same one: the bit rate at most, ×1.1)
+    if (!picked && room != null && list.length) {
+      const rate = (s) => {
+        const v = s.rec.info && s.rec.info.video, d = s.rec.info && s.rec.info.duration;
+        if (copy) return d && s.rec.file ? (s.rec.file.size * 8) / d : 16e6;
+        const o = outSize([s], st.maxShort), short = Math.min(o.w, o.h), hi = v && v.fps > 31 ? 1 : 0;
+        return (short >= 2160 ? [45e6, 68e6] : short >= 1440 ? [20e6, 30e6] : short >= 1080 ? [10e6, 16e6] : [6e6, 9e6])[hi] + 192e3;
+      };
+      const bytes = (s) => (1.1 * (s.end - s.start) * rate(s)) / 8;
+      const biggest = one ? list.reduce((n, s) => n + bytes(s), 0) + (1.1 * 9 * rate(list[0])) / 8 : Math.max(...list.map(bytes));
+      if (biggest > room) lines.push(line('warn', `${one ? '這部' : '最大的一個'}約 ${(biggest / 1e9).toFixed(1)} GB，比瀏覽器能用的空間大，會在記憶體裡做，可能做不完：可以縮成 720p${one ? '，或改成每首一個檔' : ''}`));
+    }
     $('#plan').replaceChildren(...lines);
     renderOutputs();
     const finished = S.hasRun && !S.running;
     $('#runAll').hidden = finished;
     $('#runAll').disabled = !list.length || S.running;
-    setText($('#runAll'), S.running ? '匯出中…' : list.length > 1 ? `開始匯出 ${list.length} 首 →` : '開始匯出 →');
+    setText($('#runAll'), S.running ? '匯出中…' : one ? `合成 ${list.length} 首 →` : list.length > 1 ? `開始匯出 ${list.length} 首 →` : '開始匯出 →');
     $('#restart').hidden = !finished;
     $('#back3').disabled = S.running;
     $('#overallRow').hidden = !S.running && !S.hasRun;
     renderOverall();
     renderStepper();
   }
-  function jobOf(s) { return S.queue.find((j) => j.song === s); }
+  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=total]')) n.addEventListener('change', () => {
+    const v = n.value;
+    if (n.name === 'omode') S.out.mode = v; else S.out[n.name] = v === 'on';
+    saveOut(); renderStep3();
+  });
+  $('#live').addEventListener('input', () => { S.out.live = clamp(+$('#live').value / 100, 0, 1); saveOut(); setText($('#liveVal'), `${Math.round(S.out.live * 100)}%`); if (S.preview && !vid.paused) vid.volume = Math.max(0.05, S.out.live); });
+  $('#live').addEventListener('change', () => renderStep3());
+  $('#ktitle').addEventListener('input', () => { S.out.title = $('#ktitle').value.slice(0, 60); saveOut(); renderOutputs(); });
+  $('#ktitle').addEventListener('keydown', (e) => e.stopPropagation());
+  function jobOf(s) { return S.queue.find((j) => j.songs.includes(s)); }
   function statusText(j) {
     if (!j || j.run === 'idle') return '';
     if (j.run === 'wait') return '等待中';
@@ -862,27 +1366,32 @@
     if (j.run === 'stopped') return '已停止，沒有輸出檔案';
     return '';
   }
+  // the outputs: a song each, or the one film (its songs' jackets)
   function renderOutputs() {
-    const list = S.running || S.hasRun ? S.queue.map((j) => j.song) : chosen(), names = S.running || S.hasRun ? S.queue.map((j) => j.name) : namesFor(list);
-    $('#rlist').replaceChildren(...list.map((s, k) => {
-      const j = jobOf(s), run = j ? j.run : 'idle', cls = run === 'done' ? 'ok' : run === 'fail' ? 'bad' : run === 'running' ? 'busy' : '';
+    const st = settings(), live = S.running || S.hasRun;
+    const outs = live ? S.queue.map((j) => ({ songs: j.songs, name: j.name, j }))
+      : st.mode === 'one' ? (chosen().length ? [{ songs: chosen(), name: filmName(chosen()), j: null }] : [])
+        : (() => { const l = chosen(), n = namesFor(l); return l.map((s, k) => ({ songs: [s], name: n[k], j: null })); })();
+    $('#rlist').replaceChildren(...outs.map(({ songs, name, j }) => {
+      const run = j ? j.run : 'idle', cls = run === 'done' ? 'ok' : run === 'fail' ? 'bad' : run === 'running' ? 'busy' : '';
       const status = el('span', { class: 'out-status', 'aria-hidden': 'true' });
       if (run === 'running') status.append(el('span', { class: 'spinner' }));
       else if (run === 'done') status.textContent = '✓';
       else if (run === 'fail') status.textContent = '!';
       else status.append(el('span', { class: 'dot-wait' }));
-      const cv = el('canvas', { width: 128, height: 72, 'aria-hidden': 'true' });
-      drawThumb(cv, s.rec, listThumb(s));
-      const main = el('div', { class: 'out-main' },
-        el('div', { class: 'out-title' }, el('b', { class: 'out-name', text: names[k], title: names[k] }), el('span', { class: 'out-meta', text: `${fmtDur(s.end - s.start)}・${fmtDur(s.start)} → ${fmtDur(s.end)}` })));
-      if (j && j.result) main.append(el('div', { class: 'out-size' }, el('b', { text: fmtBytes(j.result.size) }), el('span', { class: 'saved', text: (j.result.copied ? '沒有重新壓縮' : `花了 ${fmtDur(j.result.took)}`) + (j.result.hdr ? '・保留 HDR' : isHdr(s) ? '・轉成 SDR' : '') })));
+      const s0 = songs[0], dur = songs.reduce((a, x) => a + x.end - x.start, 0);
+      const pic = songs.length > 1 ? el('span', { class: 'out-jks' }, ...songs.slice(0, 4).map((x) => songPic(x))) : songPic(s0);
+      const facts = songs.length > 1 ? `${songs.length} 首・${fmtDur(dur)}${songs.every((x) => x.info && x.info.ach != null) ? `・總分 ${songs.reduce((a, x) => a + x.info.ach, 0).toFixed(4)}%` : ''}`
+        : `${fmtDur(dur)}・${fmtDur(s0.start)} → ${fmtDur(s0.end)}${s0.info && s0.info.ach != null ? `・${s0.info.ach.toFixed(4)}%` : ''}`;
+      const main = el('div', { class: 'out-main' }, el('div', { class: 'out-title' }, el('b', { class: 'out-name', text: name, title: name }), el('span', { class: 'out-meta', text: facts })));
+      if (j && j.result) main.append(el('div', { class: 'out-size' }, el('b', { text: fmtBytes(j.result.size) }), el('span', { class: 'saved', text: (j.result.copied ? '沒有重新壓縮' : `花了 ${fmtDur(j.result.took)}`) + (j.result.hdr ? '・保留 HDR' : songs.some(isHdr) ? '・轉成 SDR' : '') })));
       else if (run === 'fail') main.append(el('span', { class: 'out-msg bad', text: j.err, title: j.err }));
       else if (run === 'running') main.append(el('div', { class: 'progress' }, el('span', { style: `width:${(j.p * 100).toFixed(1)}%` })), el('span', { class: 'status', text: statusText(j) }));
       else if (j) main.append(el('span', { class: 'status', text: statusText(j) }));
       const act = el('div', { class: 'out-actions' });
       if (j && j.result && j.result.url) act.append(el('a', { class: 'btn primary', href: j.result.url, download: j.name, text: '下載' }));
       else if (j && j.result) act.append(el('span', { class: 'tag', text: '已存檔' }));
-      return el('li', { class: `out ${cls}`, 'data-sid': s.id }, status, cv, main, act);
+      return el('li', { class: `out ${cls}${songs.length > 1 ? ' film' : ''}`, 'data-jid': j ? j.id : '' }, status, pic, main, act);
     }));
   }
   function overall() {
@@ -892,22 +1401,23 @@
     return { p, left: p > 0.02 && secs > 3 ? (secs / p) * (1 - p) : 0 };
   }
   function renderOverall() {
-    const ov3 = $('#overall'), q = S.queue;
-    if (!S.running && !S.hasRun) { ov3.replaceChildren(); return; }
+    const ov3 = $('#overall'), q = S.queue, film = q.length === 1 && q[0].songs.length > 1;
+    if (!S.running && !S.hasRun) { ov3.replaceChildren(); $('#h3p').textContent = S.out.mode === 'one' ? '合成一部 MP4' : '每首存成一個 MP4'; return; }
     const done = q.filter((j) => j.run === 'done');
+    const unit = film ? '部' : '首';
     if (!S.running) {
-      ov3.replaceChildren(el('span', { class: 'ov-text' }, done.length ? `完成 ${done.length} 首・` : (S.stop ? '已停止' : '沒有完成的檔案'), done.length ? el('b', { text: fmtBytes(done.reduce((a, j) => a + j.result.size, 0)) }) : null),
+      ov3.replaceChildren(el('span', { class: 'ov-text' }, done.length ? `完成 ${done.length} ${unit}・` : (S.stop ? '已停止' : '沒有完成的檔案'), done.length ? el('b', { text: fmtBytes(done.reduce((a, j) => a + j.result.size, 0)) }) : null),
         el('span', { class: 'ov-sub', text: S.dir ? `存在「${S.dir.name}」資料夾` : done.some((j) => j.result.url) ? '檔案已經下載' : done.length ? '檔案已經存好' : '' }));
     } else {
       const { p, left } = overall(), idx = q.findIndex((j) => j.run === 'running');
       ov3.replaceChildren(
-        el('span', { class: 'ov-text' }, `正在匯出第 ${Math.max(1, idx + 1)} / ${q.length} 首・`, el('b', { id: 'ovPct', text: `${Math.floor(p * 100)}%` })),
+        el('span', { class: 'ov-text' }, film ? '正在合成・' : `正在匯出第 ${Math.max(1, idx + 1)} / ${q.length} 首・`, el('b', { id: 'ovPct', text: `${Math.floor(p * 100)}%` })),
         el('span', { class: 'ov-sub', id: 'ovLeft', text: left ? `全部剩下約 ${fmtDur(left)}` : '' }),
         el('div', { class: 'progress' }, el('span', { id: 'ovBar', style: `width:${(p * 100).toFixed(1)}%` })));
     }
     $('#stopRun').hidden = !S.running;
-    $('#h3p').textContent = S.running ? '處理中請不要關閉這個分頁' : S.hasRun ? (done.length === q.length ? '全部完成' : `完成 ${done.length} / ${q.length} 首`) : '每首存成一個 MP4';
-    $('#note3').textContent = S.running ? `${done.length} / ${q.length} 首完成` : '';
+    $('#h3p').textContent = S.running ? '處理中請不要關閉這個分頁' : S.hasRun ? (done.length === q.length ? '全部完成' : `完成 ${done.length} / ${q.length} ${unit}`) : '每首存成一個 MP4';
+    $('#note3').textContent = S.running && !film ? `${done.length} / ${q.length} 首完成` : '';
   }
   let tickPending = false;
   function tick3(j) {
@@ -916,7 +1426,7 @@
     requestAnimationFrame(() => {
       tickPending = false;
       if (j.run !== 'running') return;
-      const row = $(`.out[data-sid="${j.song.id}"]`);
+      const row = $(`.out[data-jid="${j.id}"]`);
       if (row && $('.progress > span', row)) { $('.progress > span', row).style.width = `${(j.p * 100).toFixed(1)}%`; setText($('.status', row), statusText(j)); }
       const { p, left } = overall();
       if ($('#ovPct')) { setText($('#ovPct'), `${Math.floor(p * 100)}%`); $('#ovBar').style.width = `${(p * 100).toFixed(1)}%`; setText($('#ovLeft'), left ? `全部剩下約 ${fmtDur(left)}` : ''); }
@@ -930,55 +1440,111 @@
     }
     return name;
   }
+
+  // ---------- what goes into an output ----------
+  // the output's size when its picture is drawn (export.js does the same): the short side at most maxShort, even
+  function outSize(list, maxShort) {
+    const v = list[0] && list[0].rec.info && list[0].rec.info.video;
+    const w = v ? v.width : 1920, h = v ? v.height : 1080, short = Math.min(w, h), k = (maxShort > 0 ? Math.min(short, maxShort) : short) / short;
+    return { w: Math.max(2, Math.round((w * k) / 2) * 2), h: Math.max(2, Math.round((h * k) / 2) * 2) };
+  }
+  // a song as the cards show it
+  const entryOf = (s) => {
+    const song = songOf(s), i = s.info || {};
+    return { title: song ? song.t : s.name || `第 ${numberOf(s)} 首`, artist: song ? song.a : '', jacket: song ? MaiSongs.jacketUrl(song) : '', diff: i.diff, level: i.level, type: i.type, ach: i.ach };
+  };
+  // the clean audio, as export.js mixes it
+  function mixOf(s, st) {
+    if (!st.clean || !hasClean(s)) return null;
+    const span = cleanSpan(s), al = s.audio.al;
+    return { ref: s.audio.blob, offset: span.offset, drift: 0, mid: al.mid || 0, a: span.a, b: span.b, recRms: recRms(s.rec, span.a, span.b), live: st.live };
+  }
+  // when the result shows its number in a clip (clip time): R0 and the count-up
+  // when a song's total counts up in a film: as the result has counted its number up (~2.2 s after it shows), but early
+  // enough for the "+…%" (2.6 s) to finish before the clip does — a player who skips the result leaves little of it
+  const resultAt = (s) => {
+    const len = s.end - s.start, r0 = s.ev && s.ev.R0 != null ? s.ev.R0 - s.start : len - 10;
+    return Math.max(0, Math.min(r0 + 2.2, len - 3.1));
+  };
+  async function itemsFor(list, st, film) {
+    const { w: W, h: H } = outSize(list, st.maxShort), n = list.length, entries = list.map(entryOf);
+    const items = [];
+    const total = film && st.total && entries.every((e) => e.ach != null);
+    let atlas = null;
+    if (total) {
+      atlas = await MaiOverlay.atlas();
+      items.push({ kind: 'card', dur: 3.2, ...(await MaiOverlay.intro({ title: st.title || 'maimai', sub: new Date(list[0].rec.file.lastModified || Date.now()).toLocaleDateString('zh-TW'), entries }, W, H)) });
+    }
+    let sum = 0;
+    for (let k = 0; k < n; k++) {
+      const s = list[k], e = entries[k], it = { kind: 'clip', file: s.rec.file, start: s.start, end: s.end, mix: mixOf(s, st) };
+      if (st.badge && songOf(s)) it.badge = await MaiOverlay.badge(e, H, film ? { track: k + 1, of: n } : {});
+      if (total) {
+        const h = await MaiOverlay.hud(entries, k, H, W);
+        it.hud = { ...h, at: resultAt(s), from: sum, to: sum + e.ach, atlas, plus: await MaiOverlay.plus(e.ach, H) };
+        sum += e.ach;
+      }
+      items.push(it);
+    }
+    if (total) {
+      const o = await MaiOverlay.outro({ title: st.title, entries }, W, H, MaiSongs.rank);
+      items.push({ kind: 'card', dur: 5.5, bmp: o.bmp, total: { atlas, to: sum, at: 0.5, dur: 2.2, x: o.number.x, y: o.number.y, h: o.number.h, align: 'center' } });
+    }
+    return { items, size: drawsOn(st) ? { w: W, h: H } : null };
+  }
+
   let exWorker = null;
   $('#runAll').addEventListener('click', async () => {
     const st = settings(), list = chosen();
     if (!list.length || S.running) return;
-    const names = namesFor(list);
-    // Chrome, Edge: straight to disk (one song: where to save it; several: a folder), so nothing big sits in memory
+    const film = st.mode === 'one';
+    const names = film ? [filmName(list)] : namesFor(list);
+    // Chrome, Edge: straight to disk (one output: where to save it; several: a folder), so nothing big sits in memory
     let dir = null, handle = null;
-    if (list.length === 1 && canPickFile) {
+    if (names.length === 1 && canPickFile) {
       try { handle = await window.showSaveFilePicker({ suggestedName: names[0], id: 'zt-maimai-out', startIn: 'videos', types: [{ description: 'MP4 影片', accept: { 'video/mp4': ['.mp4'] } }] }); }
       catch (e) { if (e && e.name === 'AbortError') return; handle = null; }
-    } else if (list.length > 1 && canPickFolder) {
+    } else if (names.length > 1 && canPickFolder) {
       try { dir = await window.showDirectoryPicker({ id: 'zt-maimai-out', mode: 'readwrite', startIn: 'videos' }); }
       catch (e) { if (e && e.name === 'AbortError') { toast('沒有選擇存放的資料夾，已取消'); return; } dir = null; }
     }
     for (const j of S.queue) if (j.result && j.result.url) URL.revokeObjectURL(j.result.url);
-    S.queue = list.map((song, k) => ({ id: k + 1, song, name: names[k], run: 'wait', p: 0, dur: song.end - song.start, err: '', result: null, handle: null, t0: 0 }));
+    S.queue = film ? [{ id: 1, songs: list, name: names[0], run: 'wait', p: 0, dur: list.reduce((a, x) => a + x.end - x.start, 0), err: '', result: null, handle: null, t0: 0 }]
+      : list.map((song, k) => ({ id: k + 1, songs: [song], name: names[k], run: 'wait', p: 0, dur: song.end - song.start, err: '', result: null, handle: null, t0: 0 }));
     Object.assign(S, { running: true, hasRun: true, stop: false, dir, t0: performance.now() });
     renderStep3();
     try {
       if (handle) { S.queue[0].handle = handle; S.queue[0].name = handle.name; }
-      // one worker per recording, its songs in one go (one reading of the file)
-      for (const rec of S.recs) {
-        const jobs = S.queue.filter((j) => j.song.rec === rec);
-        if (!jobs.length) continue;
-        if (S.stop) { for (const j of jobs) j.run = 'stopped'; continue; }
-        if (dir) for (const j of jobs) { if (S.stop) break; j.name = await freeName(dir, j.name); j.handle = await dir.getFileHandle(j.name, { create: true }); }
-        // (停止 pressed while the folder's files were being made: none of this recording's songs start)
-        if (S.stop) for (const j of jobs) j.run = 'stopped';
-        else await exportRec(rec, jobs, st);
-        // the files made for songs that didn't get done (failed, stopped, never started) go again
-        for (const j of jobs) {
-          if (j.run === 'done' || !j.handle) continue;
-          if (dir) await dir.removeEntry(j.handle.name).catch(() => {});
-          else if (j.handle.remove) await j.handle.remove().catch(() => {});
+      if (dir) for (const j of S.queue) { if (S.stop) break; j.name = await freeName(dir, j.name); j.handle = await dir.getFileHandle(j.name, { create: true }); }
+      if (S.stop) for (const j of S.queue) j.run = 'stopped';
+      else {
+        // what each output is made of (the cards drawn here, with this page's fonts)
+        const jobs = [];
+        for (const j of S.queue) {
+          const { items, size } = await itemsFor(j.songs, st, film);
+          jobs.push({ id: j.id, name: j.name, handle: j.handle || undefined, items, opts: { fade: st.fade, maxShort: st.maxShort, keepHdr: st.keepHdr && !drawsOn(st), live: st.live, size } });
         }
+        await exportJobs(jobs);
+      }
+      // the files made for outputs that didn't get done (failed, stopped, never started) go again
+      for (const j of S.queue) {
+        if (j.run === 'done' || !j.handle) continue;
+        if (dir) await dir.removeEntry(j.handle.name).catch(() => {});
+        else if (j.handle.remove) await j.handle.remove().catch(() => {});
       }
     } catch (e) { console.error(e); toast('匯出時出了問題：' + ((e && e.message) || e)); }
     for (const j of S.queue) if (j.run === 'wait' || j.run === 'running') j.run = 'stopped';
     S.running = false;
     renderStep3();
     const done = S.queue.filter((j) => j.run === 'done');
-    if (done.length) toast(dir ? `完成 ${done.length} 首，已存到「${dir.name}」` : handle ? `完成，已存成「${handle.name}」` : `完成 ${done.length} 首`);
+    if (done.length) toast(dir ? `完成 ${done.length} 個，已存到「${dir.name}」` : handle ? `完成，已存成「${handle.name}」` : `完成 ${done.length} 個`);
   });
-  function exportRec(rec, jobs, st) {
+  function exportJobs(jobs) {
     return new Promise((ok) => {
       let w;
-      try { w = new Worker(WORKER('wExport', 'assets/export.js')); } catch { for (const j of jobs) { j.run = 'fail'; j.err = '這個瀏覽器不能在背景匯出'; } ok(); return; }
+      try { w = new Worker(WORKER('wExport', 'assets/export.js')); } catch { for (const j of S.queue) { j.run = 'fail'; j.err = '這個瀏覽器不能在背景匯出'; } ok(); return; }
       exWorker = w;
-      const byId = new Map(jobs.map((j) => [j.id, j]));
+      const byId = new Map(S.queue.map((j) => [j.id, j]));
       const end = () => { if (exWorker === w) exWorker = null; w.terminate(); ok(); };
       w.onmessage = (e) => {
         const d = e.data, j = byId.get(d.id);
@@ -989,24 +1555,31 @@
           j.run = 'done'; j.p = 1;
           let url = null;
           if (d.file) { url = URL.createObjectURL(d.file); el('a', { href: url, download: j.name }).click(); }
-          j.result = { size: d.size || (d.file && d.file.size) || 0, seconds: d.seconds || 0, took: d.took || 0, url, entry: d.entry || null, copied: !!d.copied, hdr: !!d.hdr };
-          count(j.dur);
+          j.result = { size: d.size || (d.file && d.file.size) || 0, seconds: d.seconds || 0, took: d.took || 0, url, entry: d.entry || null, copied: !!d.copied, hdr: !!d.hdr, where: d.where };
+          for (const s of j.songs) count(s.end - s.start);
           renderStep3();
         } else if (d.type === 'error' && j) {
           j.run = d.canceled ? 'stopped' : 'fail'; j.err = d.canceled ? '' : d.message || '匯出失敗';
           renderStep3();
         } else if (d.type === 'end') end();
       };
-      w.onerror = (e) => { e.preventDefault(); for (const j of jobs) if (j.run === 'wait' || j.run === 'running') { j.run = 'fail'; j.err = '匯出時出了問題：' + (e.message || ''); } end(); };
-      for (const j of jobs) { j.run = 'wait'; j.t0 = performance.now(); }
-      w.postMessage({ file: rec.file, jobs: jobs.map((j) => ({ id: j.id, start: j.song.start, end: j.song.end, name: j.name, handle: j.handle || undefined })), opts: { fade: st.fade, maxShort: st.maxShort, keepHdr: st.keepHdr } });
+      w.onerror = (e) => { e.preventDefault(); for (const j of S.queue) if (j.run === 'wait' || j.run === 'running') { j.run = 'fail'; j.err = '匯出時出了問題：' + (e.message || ''); } end(); };
+      for (const j of S.queue) { j.run = 'wait'; j.t0 = performance.now(); }
+      // (the cards' pictures go to the worker, not copied)
+      const tr = [];
+      for (const job of jobs) for (const it of job.items) {
+        for (const b of [it.bmp, it.badge && it.badge.bmp, it.hud && it.hud.before, it.hud && it.hud.after, it.hud && it.hud.plus]) if (b && !tr.includes(b)) tr.push(b);
+      }
+      w.postMessage({ jobs }, tr);
       renderStep3();
     });
   }
   $('#stopRun').addEventListener('click', () => { S.stop = true; if (exWorker) exWorker.postMessage({ cancel: true }); });
   $('#restart').addEventListener('click', () => {
     letGo(S.queue);
-    for (const r of S.recs) { if (r.worker) r.worker.terminate(); if (r.url) URL.revokeObjectURL(r.url); }
+    for (const r of S.recs) { if (r.worker) r.worker.terminate(); if (r.recogWorker) r.recogWorker.terminate(); if (r.fetcher) r.fetcher.terminate(); if (r.url) URL.revokeObjectURL(r.url); dropDisk(r); }
+    recogWait.length = 0; recogBusy = null; audioWait.length = 0;
+    closeCard();
     Object.assign(S, { recs: [], songs: [], cur: null, sel: null, hasRun: false, queue: [], pending: null, auto: true });
     loadMonitor(null);
     goto(1);
@@ -1034,7 +1607,9 @@
     const L = navigator.locks;
     if (!L) { cleanDisk(); return; }
     const hold = () => L.request('zt-maimai-out', { mode: 'shared' }, () => new Promise(() => {})).catch(() => {});
-    L.request('zt-maimai-out', { mode: 'exclusive', ifAvailable: true }, (lock) => (lock ? cleanDisk() : null)).then(hold, hold);
+    // (and the videos fetched from links on earlier visits)
+    const cleanIn = () => navigator.storage.getDirectory().then((r) => r.removeEntry('maimai-in', { recursive: true })).catch(() => {});
+    L.request('zt-maimai-out', { mode: 'exclusive', ifAvailable: true }, (lock) => (lock ? Promise.all([cleanDisk(), cleanIn()]) : null)).then(hold, hold);
   }
 
   // ---------- the counter ----------
@@ -1051,7 +1626,7 @@
       if (st && st.files > 0) $('#heroCount').replaceChildren('已幫大家剪了 ', el('b', { class: 'hero-num', text: st.files.toLocaleString('zh-TW') }), ' 首歌');
     } catch {}
   }
-  window.addEventListener('beforeunload', (e) => { if (S.running || S.recs.some((r) => r.status === 'run')) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (S.running || S.recs.some((r) => r.status === 'run' || r.status === 'fetch')) { e.preventDefault(); e.returnValue = ''; } });
   // (for the tests: the state, read only)
   window.__maimai = S;
   cleanLeftovers();
