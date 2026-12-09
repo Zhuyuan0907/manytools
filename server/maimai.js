@@ -8,13 +8,21 @@
      GET /maimai/api/jacket/<name>      → the jacket (PNG or JPEG, 190×190; only names in the list)
    A new list goes out together with its descriptors (the page asks for the ones of the list it has: `v`); the one
    before is kept for pages that loaded it earlier. Kept in /var/tmp/manytools-maimai (MM_WORK); ffmpeg (the download
-   tool's, DL_BIN) reads the jackets, as nobody when this runs as root. */
+   tool's, DL_BIN) reads the jackets, as nobody when this runs as root.
+   A song's own audio, from the owner's maimai Library (a site on the owner's network with every song's charts and
+   game audio, synced from AstroDX's packs; its address in server/data/library.json { "base": "http://…" }, not in
+   git): the page asks for one song and gets that song's sound — nothing to browse.
+     GET /maimai/api/audio/find?t=<title>&a=<artist>&type=dx|std → { list: [{ id, title, artist, edition }] }   (best
+                                         first; empty when the library hasn't it — or there's no library)
+     GET /maimai/api/audio/<id>         → the sound as AAC in MP4 (MP3 isn't decoded by every browser's WebCodecs;
+                                         the last few kept in MM_WORK/audio, 300 MB at most) */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const download = require('./download');
 
 const WORK = process.env.MM_WORK || '/var/tmp/manytools-maimai';
 const BIN = process.env.DL_BIN || '/opt/manytools-dl/bin';
@@ -158,6 +166,126 @@ async function build(jackets) {
   return out;
 }
 
+// ---------- a song's own audio from the owner's maimai Library ----------
+const AUD = path.join(WORK, 'audio'), AUD_MAX = 300e6;
+fs.mkdirSync(AUD, { recursive: true });
+// (ffmpeg writes there as nobody)
+if (AS.uid != null) { try { fs.chownSync(AUD, AS.uid, AS.gid); } catch {} }
+const LIB_FILE = path.join(__dirname, 'data', 'library.json');
+let lib = { at: -1, base: null };
+// the library's address (read again when the file changes; none: no library)
+function libBase() {
+  let at = 0;
+  try { at = fs.statSync(LIB_FILE).mtimeMs; } catch {}
+  if (at !== lib.at) {
+    let base = null;
+    try { const u = new URL(JSON.parse(fs.readFileSync(LIB_FILE, 'utf8')).base); if (/^https?:$/.test(u.protocol)) base = u.origin; } catch {}
+    lib = { at, base };
+  }
+  return lib.base;
+}
+// for comparing titles: NFKC, lower case, katakana as hiragana, no spaces or punctuation (as the page's search does)
+const fold = (t) => String(t || '').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/[^\p{L}\p{N}]+/gu, '');
+async function libJson(base, p) {
+  const b = await get(base + p, 4e6, 10e3);
+  return JSON.parse(b.toString('utf8'));
+}
+// the library's songs called this (its search knows titles, artists and nicknames): the title the same once folded —
+// a "[DX]" after it is the でらっくす chart's own copy, preferred for a dx chart — utage ("[宴] …") left out, the
+// artist deciding between two songs of one name
+async function libFind(base, t, a, type) {
+  const ft = fold(t), fa = fold(a);
+  if (!ft) return [];
+  const seen = new Map();
+  for (const q of [t, a]) {
+    if (!q) continue;
+    const d = await libJson(base, `/api/songs?${new URLSearchParams({ q: String(q).slice(0, 120), limit: '30' })}`);
+    for (const x of Array.isArray(d && d.songs) ? d.songs : []) {
+      if (!x || typeof x.id !== 'string' || typeof x.edition_id !== 'string' || seen.has(x.id)) continue;
+      const title = String(x.title || x.name || ''), dx = /\[\s*DX\s*\]\s*$/i.test(title);
+      if (/^\s*\[[^\]]{1,4}\]/.test(title)) continue;
+      if (fold(title.replace(/\[\s*DX\s*\]\s*$/i, '')) !== ft && fold(x.name).replace(/dx$/, '') !== ft) continue;
+      const fx = fold(x.artist);
+      const score = (fa && fx === fa ? 2 : fa && fx && (fx.includes(fa) || fa.includes(fx)) ? 1 : 0) + (dx === (type === 'dx') ? 0.5 : 0);
+      seen.set(x.id, { id: `${x.edition_id}/${x.id}`, title, artist: String(x.artist || ''), edition: String(x.edition_name || ''), score });
+    }
+    if (seen.size) break;
+  }
+  return [...seen.values()].sort((x, y) => y.score - x.score).slice(0, 3).map(({ score, ...x }) => x);
+}
+// one song's sound as AAC (256 kb/s, in MP4): fetched from the library (it can take half a minute: it reads its NAS),
+// made by ffmpeg (as nobody), kept by the track's own checksum (its ETag); asked again within 12 hours, the library
+// isn't asked at all. The oldest go past 300 MB.
+const making = new Map(), known = new Map(), waiting = [];
+let makingN = 0;
+const fresh = (f) => { try { if (fs.statSync(f).size > 1000) { const now = new Date(); fs.utimesSync(f, now, now); return true; } } catch {} return false; };
+// (two made at once, everyone together; up to 30 more wait their turn)
+function slot() {
+  if (makingN < 2) { makingN++; return Promise.resolve(); }
+  if (waiting.length >= 30) return Promise.reject(Object.assign(new Error('busy'), { status: 429 }));
+  return new Promise((ok) => waiting.push(ok));
+}
+function unslot() { const next = waiting.shift(); if (next) next(); else makingN--; }
+const LIB_ID = /^[\w-]{10,80}\/[\w-]{10,80}$/;
+async function libAudio(base, id) {
+  if (!LIB_ID.test(id)) throw Object.assign(new Error('not a song'), { status: 404 });
+  const k = known.get(id);
+  if (k && Date.now() - k.at < 12 * HOUR && fresh(k.file)) return k.file;
+  if (making.has(id)) return making.get(id);
+  const p = (async () => {
+    let src = null, tmp = null;
+    await slot();
+    try {
+      const r = await fetch(`${base}/api/songs/${id}/audio`, { redirect: 'error', signal: AbortSignal.timeout(90e3) });
+      if (!r.ok) throw Object.assign(new Error(`${r.status}`), { status: r.status === 404 ? 404 : 502 });
+      const tag = (r.headers.get('etag') || '').replace(/\W/g, '').slice(0, 64) || crypto.randomBytes(8).toString('hex');
+      const key = crypto.createHash('sha1').update(`${id}|${tag}`).digest('hex'), out = path.join(AUD, `${key}.m4a`);
+      if (fresh(out)) { r.body.cancel().catch(() => {}); known.set(id, { file: out, at: Date.now() }); return out; }
+      if (+r.headers.get('content-length') > 40e6) throw new Error('too big');
+      src = path.join(AUD, `${key}.src`); tmp = path.join(AUD, `${key}.tmp.m4a`);
+      const parts = [];
+      let n = 0;
+      for await (const c of r.body) { n += c.length; if (n > 40e6) throw new Error('too big'); parts.push(Buffer.from(c)); }
+      fs.writeFileSync(src, Buffer.concat(parts));
+      await new Promise((ok, no) => {
+        const x = spawn(path.join(BIN, 'ffmpeg'), ['-v', 'error', '-y', '-i', src, '-map', '0:a:0', '-vn', '-c:a', 'aac', '-aac_coder', 'fast', '-b:a', '256k', '-movflags', '+faststart', '-f', 'mp4', tmp],
+          { cwd: AUD, stdio: ['ignore', 'ignore', 'pipe'], ...AS });
+        let err = '';
+        const timer = setTimeout(() => { try { x.kill('SIGKILL'); } catch {} }, 90e3);
+        x.stderr.on('data', (c) => { err = (err + c).slice(-500); });
+        x.on('error', (e) => { clearTimeout(timer); no(e); });
+        x.on('close', (code) => { clearTimeout(timer); if (code === 0) ok(); else no(new Error(err.trim().split('\n').pop() || `ffmpeg ${code}`)); });
+      });
+      fs.renameSync(tmp, out);
+      known.set(id, { file: out, at: Date.now() });
+      if (known.size > 2000) known.delete(known.keys().next().value);
+      trimAudio();
+      return out;
+    } finally {
+      for (const f of [src, tmp]) if (f) fs.rm(f, { force: true }, () => {});
+      unslot();
+      making.delete(id);
+    }
+  })();
+  making.set(id, p);
+  return p;
+}
+function trimAudio() {
+  let list = [];
+  try { list = fs.readdirSync(AUD).filter((n) => /^[0-9a-f]{40}\.m4a$/.test(n)).map((n) => { const f = path.join(AUD, n), st = fs.statSync(f); return { f, size: st.size, at: st.mtimeMs }; }); } catch { return; }
+  let total = list.reduce((n, x) => n + x.size, 0);
+  for (const x of list.sort((p, q) => p.at - q.at)) { if (total <= AUD_MAX) break; fs.rm(x.f, { force: true }, () => {}); total -= x.size; }
+}
+// (how often one visitor may ask, per 10 minutes)
+const asked = new Map();
+function allow(key, kind, n) {
+  const k = `${kind}|${key}`, now = Date.now(), t = (asked.get(k) || []).filter((x) => now - x < 6e5);
+  if (t.length >= n) return false;
+  t.push(now); asked.set(k, t);
+  if (asked.size > 5000) asked.delete(asked.keys().next().value);
+  return true;
+}
+
 function handle(req, res, url, { send, HEADERS }) {
   if (!url.startsWith('/maimai/api/') || url.startsWith('/maimai/api/stats')) return false;
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' }), true;
@@ -182,6 +310,7 @@ function handle(req, res, url, { send, HEADERS }) {
     if (!it) return send(res, 404, { error: '歌曲資料更新了，請重新整理頁面' }), true;
     return zipped(it.bin, `"b${it.v}"`, 'application/octet-stream', v ? 'public, max-age=604800, immutable' : 'no-cache'), true;
   }
+  if (what.startsWith('audio/')) return audioRoute(req, res, what.slice(6), { send, HEADERS }), true;
   const m = /^jacket\/([0-9a-f]{64}\.(?:png|jpe?g))$/.exec(what);
   if (m && [pub, prev].some((x) => x && x.names.has(m[1]))) {
     jacket(m[1]).then((f) => {
@@ -194,6 +323,34 @@ function handle(req, res, url, { send, HEADERS }) {
   }
   send(res, 404, { error: 'not found' });
   return true;
+}
+
+function audioRoute(req, res, what, { send, HEADERS }) {
+  const base = libBase(), who = download.visitor(req);
+  if (/^find(\?|$)/.test(what)) {
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (!base) return send(res, 200, { list: [] });
+    if (!allow(who.key, 'find', 120)) return send(res, 429, { error: '查太多次了，休息幾分鐘再試' });
+    // (the best one's sound made at once: the page asks for it next, or soon — the library is slow to send it)
+    libFind(base, (q.get('t') || '').slice(0, 200), (q.get('a') || '').slice(0, 200), q.get('type') === 'dx' ? 'dx' : 'std')
+      .then((list) => { send(res, 200, { list }); if (list.length && allow(who.key, 'audio', 60)) libAudio(base, list[0].id).catch(() => {}); })
+      .catch(() => send(res, 502, { error: '曲庫沒有回應，晚點再試' }));
+    return;
+  }
+  if (!LIB_ID.test(what) || !base) return send(res, 404, { error: 'not found' });
+  if (!allow(who.key, 'audio', 60)) return send(res, 429, { error: '下載太多次了，休息幾分鐘再試' });
+  libAudio(base, what).then((f) => {
+    const size = fs.statSync(f).size;
+    res.writeHead(200, { ...HEADERS, 'Content-Type': 'audio/mp4', 'Content-Length': size, 'Cache-Control': 'private, max-age=86400' });
+    if (req.method === 'HEAD') return res.end();
+    require('stream').pipeline(fs.createReadStream(f), res, () => {});
+  }).catch((e) => {
+    if (res.headersSent) return res.destroy();
+    if (e.status === 404) return send(res, 404, { error: '曲庫裡沒有這首' });
+    if (e.status === 429) return send(res, 429, { error: '現在很多人在找原曲，等一下再試' });
+    console.warn('maimai 剪輯: library audio —', String(e.message || e).slice(0, 200));
+    send(res, 502, { error: '曲庫沒有回應，晚點再試' });
+  });
 }
 
 function init() {

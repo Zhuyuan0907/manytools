@@ -24,8 +24,9 @@
      POST /format/api/stats/processed ← { files }   (pictures converted)
    影音下載 (/download) is the one tool whose files pass through this server — videos and songs fetched from a link
    (server/download.js: YouTube and Spotify for anyone, other sites only on this network); it counts its own files.
-   maimai 剪輯 asks about the game itself — the song list, the jackets and their descriptors (server/maimai.js) — and
-   uses the download tool's YouTube search and its straight-through download; its recordings never come here.
+   maimai 剪輯 asks about the game itself — the song list, the jackets and their descriptors, a song's own audio from
+   the owner's maimai Library (server/maimai.js) — and uses the download tool's YouTube search and its straight-through
+   download; its recordings never come here.
    The photo tool's Flickr links are asked from here (server/flickr.js), so the API key stays on this machine:
      GET  /exif/api/flickr/status, /exif/api/flickr/rest?method=…, /exif/api/flickr/oembed?url=…
    照片挑選's second window is /pick/second. Its demo, /pick/demo, is the one place photos come from this server:

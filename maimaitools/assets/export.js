@@ -16,10 +16,13 @@
    Each output is written where the page says: the file it chose (Chrome, Edge), else the browser's private files
    (OPFS, folder 'maimai-out'), else memory; it never leaves the computer.
    page → { jobs: [{ id, name, handle?, items, opts }] } · { cancel: true } · { clean: true } · { clean: [entry…] }
-     items: [{ kind: 'clip', file, start, end, badge?, hud?, mix? } | { kind: 'card', dur, bmp, total? }]
+     items: [{ kind: 'clip', file, start, end, badge?, hud?, vs?, mix?, finale?, fadeOut? } | { kind: 'card', dur, bmp, total? }]
      opts: { fade, maxShort, keepHdr, live, size?: { w, h }, fps? }
-     badge: { bmp, x, y, t0 } · mix: { ref (Blob), offset, drift, mid, a, b, recRms }
+     badge: { bmp, x, y, t0 } · vs: { bmp, x, y, at } (two players' results) · mix: { ref (Blob), offset, drift, mid, a, b, recRms }
      hud: { before, after, plus, x, y, px, py, at, from, to, atlas } (a film's total: panel bitmaps, the number drawn)
+     finale: { at, in, bmp, total: { atlas, from, to, dur, x, y, h } } (a KOP's close over its last clip: from `at` the
+       picture turns grey over `in` seconds, the card and the total panel go, the summary comes — its total counting
+       up, centred at x — and stays to the clip's end; fadeOut: that clip's own fade at its end)
    (the old shape { file, jobs: [{ id, start, end, name, handle }], opts } is still taken: one clip a job)
    → page { type: 'progress', id, p } · { type: 'done', id, size, seconds, start, took, where, copied, hdr, file?, entry? }
           · { type: 'error', id, message, canceled } · { type: 'end' } · { type: 'cleaned' } */
@@ -398,15 +401,23 @@ importScripts('/video/lib/mediabunny.min.js');
   }
 
   // ---------- render ----------
-  // what's drawn over a clip's frame at clip time tau (s): the song card, sliding in; a film's total
+  // what's drawn over a clip's frame at clip time tau (s): the song card, sliding in; a film's total; a KOP's close
   function drawOver(g, it, tau, W, H) {
+    // the close: the frame greyed (its colour taken away, then darkened), what else is on it fading away
+    const fin = it.finale, p = fin ? smooth((tau - fin.at) / fin.in) : 0, keep = 1 - p;
+    if (p > 0) {
+      g.globalCompositeOperation = 'saturation'; g.globalAlpha = p; g.fillStyle = '#808080'; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 0.5 * p; g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    }
     const b = it.badge;
-    if (b && b.bmp) {
-      const k = easeOut((tau - (b.t0 || 0.3)) / 0.55);
+    if (b && b.bmp && keep > 0) {
+      const k = easeOut((tau - (b.t0 || 0.3)) / 0.55) * keep;
       if (k > 0) { g.globalAlpha = k; g.drawImage(b.bmp, b.x - (1 - k) * b.bmp.width * 0.18, b.y); g.globalAlpha = 1; }
     }
     const h = it.hud;
-    if (h) {
+    if (h && keep > 0) {
+      g.globalAlpha = keep;
       const done = tau >= h.at + 1.3;
       const panel = done ? h.after : h.before;
       if (panel) g.drawImage(panel, h.x, h.y);
@@ -421,6 +432,26 @@ importScripts('/video/lib/mediabunny.min.js');
         g.drawImage(h.plus, h.px - w, h.py, w, hh);
         g.globalAlpha = 1;
       }
+      g.globalAlpha = 1;
+    }
+    // two players' results, rising in as the result shows its number
+    const w = it.vs;
+    if (w && w.bmp && keep > 0 && tau >= w.at) {
+      const k = easeOut((tau - w.at) / 0.45);
+      g.globalAlpha = k * keep;
+      g.drawImage(w.bmp, w.x, w.y + (1 - k) * w.bmp.height * 0.4);
+      g.globalAlpha = 1;
+    }
+    if (p > 0) {
+      // (rising a little into place as it comes)
+      g.globalAlpha = p;
+      g.drawImage(fin.bmp, 0, (1 - easeOut((tau - fin.at) / fin.in)) * H * 0.03, W, H);
+      const tt = fin.total;
+      if (tt && tt.atlas) {
+        const k = easeOut((tau - fin.at - fin.in * 0.5) / tt.dur);
+        drawNumber(g, tt.atlas, (tt.from + (tt.to - tt.from) * clamp(k, 0, 1)).toFixed(4), tt.x, tt.y, tt.h, 'center');
+      }
+      g.globalAlpha = 1;
     }
   }
   // a number from an atlas of glyphs ({ bmp, h, glyphs: { c: [x, w, advance] } }: each cell drawn centred on its
@@ -510,6 +541,8 @@ importScripts('/video/lib/mediabunny.min.js');
       const s = await open(it.file);
       if (!s.canDecode) throw new Error(NO_DECODE);
       const start = Math.max(0.03, it.start), end = Math.min(s.duration, it.end), D = end - start, Fc = Math.min(F, D / 2);
+      // (its fade out: the film's, or its own — a KOP's close fades out longer, even in a film without fades)
+      const Fo = Math.min(it.fadeOut != null ? it.fadeOut : F, D / 2);
       // (the frame fills the output, its shape kept: bars if it differs)
       const k = Math.min(W / s.w, H / s.h), dw = s.w * k, dh = s.h * k, dx = (W - dw) / 2, dy = (H - dh) / 2;
       const video = (async () => {
@@ -517,7 +550,7 @@ importScripts('/video/lib/mediabunny.min.js');
           if (halted()) { sample.close(); throw new Canceled(); }
           const t = sample.timestamp, d = sample.duration || 1 / fps;
           if (t + d <= start) { sample.close(); continue; }
-          const tau = Math.max(0, t - start), a = Fc > 0 ? Math.min(1, Math.max(0, tau / Fc), Math.max(0, (D - tau - d) / Fc)) : 1;
+          const tau = Math.max(0, t - start), a = Math.min(1, Fc > 0 ? Math.max(0, tau / Fc) : 1, Fo > 0 ? Math.max(0, (D - tau - d) / Fo) : 1);
           if (dw !== W || dh !== H) { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
           sample.draw(g, dx, dy, dw, dh);
           sample.close();
@@ -538,7 +571,7 @@ importScripts('/video/lib/mediabunny.min.js');
           if (!n) return;
           const t0 = start + placed / RATE;
           mixInto(L, R, n, RATE, t0, m);
-          if (Fc > 0) for (let i = 0; i < n; i++) { const tau = (placed + i) / RATE, x = Math.min(1, tau / Fc, (D - tau) / Fc); if (x < 1) { const gg = smooth(x); L[i] *= gg; R[i] *= gg; } }
+          if (Fc > 0 || Fo > 0) for (let i = 0; i < n; i++) { const tau = (placed + i) / RATE, x = Math.min(1, Fc > 0 ? tau / Fc : 1, Fo > 0 ? (D - tau) / Fo : 1); if (x < 1) { const gg = smooth(x); L[i] *= gg; R[i] *= gg; } }
           await sound(L, R);
           placed += n;
         };
@@ -583,7 +616,7 @@ importScripts('/video/lib/mediabunny.min.js');
     const c0 = clips[0], s0 = await open(c0.file);
     // one song with nothing drawn on it goes through Conversion — its picture copied when there's no fade or an HDR
     // picture is kept; anything more (a song card, a film) is rendered
-    const single = job.items.length === 1 && !c0.badge && !c0.hud;
+    const single = job.items.length === 1 && !c0.badge && !c0.hud && !c0.vs && !c0.finale;
     const copy = single && (!(o.fade > 0) || (o.keepHdr && s0.hdr));
     let start = Math.max(0, +c0.start || 0);
     const end = Math.min(s0.duration, +c0.end);

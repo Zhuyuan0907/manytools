@@ -1,13 +1,16 @@
 /* maimai 剪輯's pictures laid over the films, drawn here on the page (its fonts are loaded here) as ImageBitmaps the
    export worker places frame by frame: the song card at the top left (jacket, title, artist, difficulty, level), a
    KOP film's total at the top right (each song's jacket and best achievement), the "+97.1567%" that pops in when a
-   song's result shows, the digits the total counts up with, and the closing card.
-   Sizes are for an output H pixels high (s = H / 1080). Type: M PLUS Rounded 1c (self-hosted, /fonts).
-     MaiOverlay.badge(song, H, { label }) → Promise<{ bmp, x, y, w, h }>
+   song's result shows, the digits the total counts up with, and the close (a card, or bare over the last result).
+   Sizes are for an output H pixels high (s = H / 1080; the page passes a portrait output's width as H). Type: M PLUS
+   Rounded 1c (self-hosted, /fonts).
+     MaiOverlay.badge(song, H, { label, duo }) → Promise<{ bmp, x, y, w, h }>   (duo: two players' [{ name, diff, level }])
+     MaiOverlay.vs(players, H, W, Hout) → Promise<{ bmp, x, y }>   (two players' results: [{ name, ach, rank }])
+     MaiOverlay.duel({ title, names, entries: [{ title, artist, jacket, a: [l, r] }] }, W, H) → Promise<{ bmp }>   (their close, bare)
      MaiOverlay.hud(slots, cur, before, after, H, W) → Promise<{ before, after, x, y, w, h, nx, ny, nh, px, py }>
      MaiOverlay.plus(value, H, again) → Promise<ImageBitmap>       MaiOverlay.note(text, H) → Promise<ImageBitmap>
      MaiOverlay.atlas() → Promise<{ bmp, h, glyphs }>
-     MaiOverlay.outro({ title, entries, total }, W, H, rank) → Promise<{ bmp, number }>
+     MaiOverlay.outro({ title, entries }, W, H, rank, bare) → Promise<{ bmp, number: { x, y, h } }>
    song / slot / entry: { title, artist, jacket (URL), diff, level, type, ach, plays } */
 const MaiOverlay = (() => {
   'use strict';
@@ -89,8 +92,17 @@ const MaiOverlay = (() => {
     await fonts(40 * s, title + artist + label + 'MASTERLv0123456789+DXSTD');
     const meas = canvas(10, 10).getContext('2d');
     font(meas, 800, 38 * s);
-    const maxText = Math.round(640 * s);
-    const tw = Math.min(maxText, Math.max(meas.measureText(title).width, 300 * s));
+    const maxText = Math.round(640 * s), ph = Math.round(28 * s);
+    // (two players: their names and charts in one line — the card as wide as that needs)
+    const duoNames = o.duo ? o.duo.map((p) => { font(meas, 800, ph * 0.62); return fit(meas, p.name, 120 * s); }) : null;
+    const duoW = o.duo ? o.duo.reduce((w, p, i) => {
+      font(meas, 800, ph * 0.62); w += meas.measureText(duoNames[i]).width + 8 * s;
+      font(meas, 800, ph * 0.6); spaced(meas, ph * 0.6); w += (DIFF[p.diff] ? meas.measureText(DIFF[p.diff][0]).width + ph * 0.95 : 0) + 6 * s; unspaced(meas);
+      font(meas, 800, ph * 0.7); w += p.level ? meas.measureText(p.level).width : 0;
+      return w + (i ? 0 : 22 * s);
+    }, 0) : 0;
+    font(meas, 800, 38 * s);
+    const tw = Math.min(maxText, Math.max(meas.measureText(title).width, 300 * s, duoW));
     const W = pad + J + gap + tw + pad * 1.6, Hh = J + pad * 2;
     const c = canvas(W, Hh), g = c.getContext('2d');
     panel(g, W, Hh, s);
@@ -109,9 +121,66 @@ const MaiOverlay = (() => {
     y += 47 * s;
     font(g, 500, 21 * s); g.fillStyle = 'rgba(255,255,255,.72)';
     g.fillText(fit(g, artist, tw), tx, y - 2 * s);
-    const ph = Math.round(28 * s);
-    chart(g, e, tx, pad + J - ph, ph, s);
+    if (o.duo) {
+      // (two players: each one's name and chart, left then right)
+      let x = tx;
+      o.duo.forEach((p, i) => {
+        font(g, 800, ph * 0.62); g.fillStyle = 'rgba(255,255,255,.8)'; g.textBaseline = 'middle';
+        const nm = duoNames[i];
+        g.fillText(nm, x, pad + J - ph / 2);
+        x += g.measureText(nm).width + 8 * s;
+        x += pill(g, p.diff, x, pad + J - ph, ph) + 6 * s;
+        if (p.level) { font(g, 800, ph * 0.7); g.fillStyle = '#fff'; g.fillText(p.level, x, pad + J - ph * 0.47); x += g.measureText(p.level).width; }
+        x += i ? 0 : 22 * s;
+      });
+    } else chart(g, e, tx, pad + J - ph, ph, s);
     return { bmp: await bitmap(c), x: Math.round(36 * s), y: Math.round(36 * s), w: c.width, h: c.height };
+  }
+
+  // ---------- two players' results, side by side ----------
+  // At the bottom middle: each one's name and achievement (left, right), the higher in gold with WIN by it, how far
+  // apart under VS; a tie is a draw. players: [{ name, ach, rank }] (ach null: not known — then no winner)
+  async function vs(players, H, Wout, Hout) {
+    const s = H / 1080, w = Math.round(980 * s), h = Math.round(132 * s), pad = Math.round(26 * s);
+    await fonts(56 * s, players.map((p) => p.name).join('') + 'VSWINDRAW0123456789.%+—SABCD');
+    const c = canvas(w, h), g = c.getContext('2d');
+    panel(g, w, h, s);
+    const [a, b] = players.map((p) => p.ach), known = a != null && b != null;
+    const win = known ? (a > b ? 0 : b > a ? 1 : -1) : null;
+    players.forEach((p, i) => {
+      const right = i === 1, x = right ? w - pad : pad;
+      g.textAlign = right ? 'right' : 'left'; g.textBaseline = 'alphabetic';
+      font(g, 800, 22 * s); g.fillStyle = 'rgba(255,255,255,.75)';
+      const nm = fit(g, p.name, w * 0.3);
+      g.fillText(nm, x, pad + 20 * s);
+      if (win === i) {
+        // (WIN by the name)
+        const nw = g.measureText(nm).width, ph = 24 * s;
+        font(g, 800, 14 * s); spaced(g, 14 * s);
+        const lw = g.measureText('WIN').width + ph * 0.8, lx = right ? x - nw - 10 * s - lw : x + nw + 10 * s;
+        g.fillStyle = GOLD; rr(g, lx, pad + 20 * s - ph * 0.8, lw, ph, ph / 2); g.fill();
+        g.fillStyle = '#1a1405'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('WIN', lx + ph * 0.4, pad + 20 * s - ph * 0.3 + 1 * s);
+        unspaced(g);
+        g.textAlign = right ? 'right' : 'left'; g.textBaseline = 'alphabetic';
+      }
+      font(g, 800, 56 * s); g.fillStyle = win === i ? GOLD : '#fff';
+      g.fillText(p.ach != null ? `${p.ach.toFixed(4)}%` : '—', x, h - pad + 4 * s);
+      if (p.rank) {
+        const tw = g.measureText(p.ach != null ? `${p.ach.toFixed(4)}%` : '—').width;
+        font(g, 800, 24 * s); g.fillStyle = win === i ? GOLD : 'rgba(255,255,255,.7)';
+        g.fillText(p.rank, right ? x - tw - 12 * s : x + tw + 12 * s, h - pad + 2 * s);
+      }
+    });
+    g.textAlign = 'center';
+    font(g, 800, 26 * s); spaced(g, 26 * s); g.fillStyle = GOLD;
+    g.fillText('VS', w / 2, h / 2 + 4 * s);
+    unspaced(g);
+    if (known) {
+      font(g, 500, 18 * s); g.fillStyle = 'rgba(255,255,255,.7)';
+      g.fillText(win < 0 ? 'DRAW' : `+${Math.abs(a - b).toFixed(4)}%`, w / 2, h / 2 + 34 * s);
+    }
+    g.textAlign = 'start';
+    return { bmp: await bitmap(c), x: Math.round((Wout - w) / 2), y: Math.round(Hout - h - 40 * s) };
   }
 
   // ---------- a KOP film's total (top right) ----------
@@ -238,30 +307,91 @@ const MaiOverlay = (() => {
       g.textAlign = 'start';
     }
   }
-  async function outro(d, W, H, rank) {
-    const s = H / 1080, c = canvas(W, H), g = c.getContext('2d');
+  // A KOP's close: the total (counted up by the worker, centred at `number`), the songs' average, each song's best.
+  // On its own backdrop, or bare — laid over the last result, its picture greyed by the worker: only the words, the
+  // jackets and the number, shadowed to stand out. The whole block centred (a portrait output too).
+  async function outro(d, W, H, rank, bare) {
+    const s = Math.min(W, H) / 1080, c = canvas(W, H), g = c.getContext('2d');
     await fonts(60 * s, (d.title || '') + d.entries.map((e) => e.title + e.artist).join('') + 'TOTAL總分平均次中最好0123456789.%MASTERLvDXSTD');
-    backdrop(g, W, H);
-    g.textAlign = 'center'; g.textBaseline = 'top';
-    if (d.title) { font(g, 800, 34 * s); g.fillStyle = '#fff'; g.fillText(fit(g, d.title, W * 0.8), W / 2, 70 * s); }
-    font(g, 800, 26 * s); spaced(g, 26 * s); g.fillStyle = GOLD;
-    g.fillText('TOTAL', W / 2, (d.title ? 126 : 96) * s);
-    unspaced(g);
+    if (!bare) backdrop(g, W, H);
+    else { g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 16 * s; g.shadowOffsetY = 2 * s; }
     const n = d.entries.length;
+    const J = Math.round(Math.min(132, 520 / Math.max(1, n)) * s), rowH = J + 28 * s, w = Math.min(W * 0.84, 1280 * s);
+    // (top to bottom: the title, TOTAL, the number, the average, the songs)
+    const block = (d.title ? 56 : 0) * s + 42 * s + 158 * s + (n ? 76 * s : 0) + n * rowH - 28 * s;
+    let y = Math.max(40 * s, (H - block) / 2);
+    g.textAlign = 'center'; g.textBaseline = 'top';
+    if (d.title) { font(g, 800, 34 * s); g.fillStyle = '#fff'; g.fillText(fit(g, d.title, W * 0.8), W / 2, y); y += 56 * s; }
+    font(g, 800, 26 * s); spaced(g, 26 * s); g.fillStyle = GOLD;
+    g.fillText('TOTAL', W / 2, y);
+    unspaced(g);
+    y += 42 * s;
+    const number = { x: W / 2, y, h: Math.round(140 * s) };
+    y += 158 * s;
     if (n) {
       const avg = d.entries.reduce((a, e) => a + (e.ach || 0), 0) / n;
-      font(g, 500, 26 * s); g.fillStyle = 'rgba(255,255,255,.72)';
-      g.fillText(`平均 ${avg.toFixed(4)}%`, W / 2, 334 * s);
+      font(g, 500, 26 * s); g.fillStyle = bare ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.72)';
+      g.fillText(`平均 ${avg.toFixed(4)}%`, W / 2, y);
+      y += 76 * s;
     }
     g.textAlign = 'start';
-    const J = Math.round(Math.min(132, 520 / Math.max(1, n)) * s), rowH = J + 28 * s, w = Math.min(W * 0.68, 1280 * s);
-    const top = Math.max(410 * s, H - 70 * s - n * rowH), x = (W - w) / 2;
+    const x = (W - w) / 2;
     const ims = await Promise.all(d.entries.map((e) => img(e.jacket)));
-    d.entries.forEach((e, i) => songRow(g, e, ims[i], x, top + i * rowH, w, J, s, e.ach != null ? rank(e.ach) : '—'));
-    // (the big number is counted up by the worker, centred here)
-    return { bmp: await bitmap(c), number: { x: W / 2, y: (d.title ? 168 : 150) * s, h: Math.round(140 * s) } };
+    d.entries.forEach((e, i) => songRow(g, e, ims[i], x, y + i * rowH, w, J, s, e.ach != null ? rank(e.ach) : '—'));
+    return { bmp: await bitmap(c), number };
   }
 
-  return { badge, hud, plus, note, atlas, outro, img };
+  // Two players' close (a film of their songs), bare over the last result like a KOP's: their names and how many
+  // songs each won, then every song — its jacket and title in the middle, each one's achievement on their side (the
+  // higher in gold) — and each one's total. d: { title, names: [l, r], entries: [{ title, artist, jacket, a: [l, r] }] }
+  async function duel(d, W, H) {
+    const s = Math.min(W, H) / 1080, c = canvas(W, H), g = c.getContext('2d');
+    await fonts(60 * s, (d.title || '') + d.names.join('') + d.entries.map((e) => e.title + e.artist).join('') + 'VS勝合計平手0123456789.%—');
+    g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 16 * s; g.shadowOffsetY = 2 * s;
+    const n = d.entries.length, w = Math.min(W * 0.86, 1240 * s), x0 = (W - w) / 2;
+    const wins = [0, 0], sums = [0, 0];
+    for (const e of d.entries) {
+      const [a, b] = e.a;
+      if (a != null && b != null && a !== b) wins[a > b ? 0 : 1]++;
+      sums[0] += a || 0; sums[1] += b || 0;
+    }
+    const J = Math.round(Math.min(96, 460 / Math.max(1, n)) * s), rowH = J + 22 * s;
+    const block = (d.title ? 56 : 0) * s + 150 * s + n * rowH + 70 * s;
+    let y = Math.max(40 * s, (H - block) / 2);
+    g.textBaseline = 'top'; g.textAlign = 'center';
+    if (d.title) { font(g, 800, 34 * s); g.fillStyle = '#fff'; g.fillText(fit(g, d.title, W * 0.8), W / 2, y); y += 56 * s; }
+    // the names, the wins
+    const lead = wins[0] === wins[1] ? -1 : wins[0] > wins[1] ? 0 : 1;
+    for (const i of [0, 1]) {
+      const cx = i ? x0 + w - w * 0.16 : x0 + w * 0.16;
+      font(g, 800, 30 * s); g.fillStyle = '#fff'; g.fillText(fit(g, d.names[i], w * 0.3), cx, y);
+      font(g, 800, 64 * s); g.fillStyle = lead === i ? GOLD : '#fff'; g.fillText(`${wins[i]}`, cx - 18 * s, y + 46 * s);
+      font(g, 800, 26 * s); g.fillText('勝', cx + g.measureText(`${wins[i]}`).width / 2 + 2 * s, y + 80 * s);
+    }
+    font(g, 800, 28 * s); spaced(g, 28 * s); g.fillStyle = GOLD; g.fillText('VS', W / 2, y + 62 * s); unspaced(g);
+    y += 150 * s;
+    const ims = await Promise.all(d.entries.map((e) => img(e.jacket)));
+    d.entries.forEach((e, k) => {
+      const ry = y + k * rowH, [a, b] = e.a, win = a != null && b != null && a !== b ? (a > b ? 0 : 1) : -1;
+      jacket(g, ims[k], W / 2 - w * 0.22, ry, J, J * 0.09);
+      g.textAlign = 'left'; font(g, 800, J * 0.26); g.fillStyle = '#fff';
+      g.fillText(fit(g, e.title || '', w * 0.44 - J - 14 * s), W / 2 - w * 0.22 + J + 14 * s, ry + J * 0.18);
+      font(g, 500, J * 0.17); g.fillStyle = 'rgba(255,255,255,.75)';
+      g.fillText(fit(g, e.artist || '', w * 0.44 - J - 14 * s), W / 2 - w * 0.22 + J + 14 * s, ry + J * 0.56);
+      font(g, 800, J * 0.36);
+      for (const i of [0, 1]) {
+        g.textAlign = i ? 'right' : 'left'; g.fillStyle = win === i ? GOLD : '#fff';
+        g.fillText(e.a[i] != null ? `${e.a[i].toFixed(4)}%` : '—', i ? x0 + w : x0, ry + J * 0.28);
+      }
+    });
+    y += n * rowH + 14 * s;
+    g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x0, y, w, Math.max(1, 1.5 * s));
+    font(g, 500, 24 * s); g.fillStyle = 'rgba(255,255,255,.85)';
+    for (const i of [0, 1]) { g.textAlign = i ? 'right' : 'left'; g.fillText(`合計 ${sums[i].toFixed(4)}%`, i ? x0 + w : x0, y + 18 * s); }
+    g.textAlign = 'start';
+    return { bmp: await bitmap(c) };
+  }
+
+  return { badge, hud, plus, note, atlas, outro, vs, duel, img };
 })();
 self.MaiOverlay = MaiOverlay;

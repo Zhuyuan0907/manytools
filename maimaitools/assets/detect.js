@@ -1,8 +1,9 @@
 /* maimai 剪輯's song finder: the features analyze.js measured (the picture about once a second, the sound 25 times a
    second) → where each song is in the recording, the events around it, and a proposed clip for each. Pure JS: works
    in a page, a worker and Node, needs nothing else. All times are seconds of the recording.
-     MaiDetect.detect(f, opts?) → { heat, songs: [{ start, end, ev: { T0, P0, P1, R0, R1 }, k, sure, flags, play }], snaps }
-       (play: { cut, end } — where the play itself is)
+     MaiDetect.detect(f, opts?) → { heat, songs: [{ start, end, ev: { T0, P0, P1, R0, R1 }, k, sure, flags, play }], snaps, duo }
+       (play: { cut, end } — where the play itself is; duo: { by: 'ring' | 'mirror', … } when two screens play side by
+       side — two players — else null)
      MaiDetect.ruleFrom(song, 'start'|'end', value) → { ref, d }       (a dragged edge as an offset from an event)
      MaiDetect.place(song, { s, e }, { min, max }) → { start, end }   (that offset applied to another song)
      MaiDetect.DEFAULTS                                                 (every constant below; opts overrides them)
@@ -179,6 +180,11 @@ const MaiDetect = (() => {
     // by the screen's dark stretches (no white ring in the plays): the play / other classes 1 sd apart are enough; the
     // most tapped plays 0.03 above the recording's usual share of high onsets, a play under 40 % of the way isn't one
     dispSep: 1, tapApart: 0.03, tapKeep: 0.4,
+    // two players (two cabinets side by side, one song on both): of the samples with a clear ring, at least duoShare
+    // with a second one beside it, and at least duoMin of those (a neighbour's cabinet playing its own songs now and
+    // then isn't)
+    duoShare: 0.4, duoMin: 40,
+    duoCorr: 0.6, // …or, the other's ring not seen, its screen's brightness following the ringed one's this closely
     dispIn: 0.6, dispCells: 4, dispMed: 7, dispApart: 15, dispMinRun: 40, // the screen's cells: inside 0.6 of the ring,
     //   ≥ 4 of them; their brightness' running median over ±7 s; two classes ≥ 15 apart (desc units); plays ≥ 40 s dark
     mapEvents: 2, // the screen map needs this many sure events…
@@ -585,6 +591,50 @@ const MaiDetect = (() => {
     for (let i = y.length - 1; i >= 0; i--) if (Number.isFinite(y[i])) last = y[i]; else y[i] = Number.isFinite(last) ? last : def;
     return y;
   }
+  // two screens playing side by side → { share, n, by } | null. By the rings (analyze.js's ring2: a second ring beside a
+  // clear first, both white); else, the other's ring not seen (a coloured ring over the movie), by the screens: the
+  // ringed screen's cells and their mirror image across the picture brightening and darkening together — the same game
+  // on both, menus, plays and results at once (a neighbour's cabinet goes its own way, a wall stays put)
+  function duoOf(f, D) {
+    const v = f.video;
+    if (!v || !v.ring) return null;
+    let n = 0, both = 0;
+    if (v.ring2) for (let i = 0; i < v.ring.length; i++) if (v.ring[i] >= D.ringOn) { n++; if (v.ring2[i] >= D.ringOn) both++; }
+    if (both >= D.duoMin && both / n >= D.duoShare) return { share: both / n, n: both, by: 'ring' };
+    const refs = v.ringRefs, times = f.times, N = times.length;
+    if (!refs || !refs.length || !v.desc || N < 60) return null;
+    const W0 = refs[0].w, H0 = refs[0].h, ok = refs.filter((r) => r.w === W0 && r.h === H0 && r.e);
+    if (!ok.length) return null;
+    const mx = median(ok.map((r) => r.e.cx)), my = median(ok.map((r) => r.e.cy)), mr = median(ok.map((r) => Math.sqrt(r.e.a * r.e.b)));
+    // (a screen in the middle of the picture leaves no room for another beside it)
+    if (Math.abs(mx - W0 / 2) < mr * 1.2) return null;
+    const dw = v.dw, dh = v.dh, L = dw * dh * 3, cellsAt = (cx) => {
+      const out = [];
+      for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
+        const px = ((x + 0.5) * W0) / dw - cx, py = ((y + 0.5) * H0) / dh - my;
+        if (px * px + py * py <= (D.dispIn * mr) ** 2) out.push(y * dw + x);
+      }
+      return out;
+    };
+    const A = cellsAt(mx), B = cellsAt(W0 - mx);
+    if (A.length < D.dispCells || B.length < D.dispCells) return null;
+    const ya = new Float64Array(N), yb = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      let s = 0; for (const c of A) s += v.desc[i * L + c * 3]; ya[i] = s / A.length;
+      s = 0; for (const c of B) s += v.desc[i * L + c * 3]; yb[i] = s / B.length;
+    }
+    const corr = pearson(movMeanF(ya, 3), movMeanF(yb, 3));
+    return corr >= D.duoCorr ? { corr, by: 'mirror' } : null;
+  }
+  const movMeanF = (a, h) => { const o = new Float64Array(a.length); for (let i = 0; i < a.length; i++) { let s = 0, n = 0; for (let k = Math.max(0, i - h); k <= Math.min(a.length - 1, i + h); k++) { s += a[k]; n++; } o[i] = s / n; } return o; };
+  function pearson(a, b) {
+    const n = a.length; let ma = 0, mb = 0;
+    for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+    ma /= n; mb /= n;
+    let sab = 0, saa = 0, sbb = 0;
+    for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+    return saa > 1e-9 && sbb > n * 0.25 ? sab / Math.sqrt(saa * sbb) : 0;
+  }
   function clean(f) {
     const g = Object.assign({}, f);
     if (f.video) g.video = Object.assign({}, f.video, { chg: fill(f.video.chg, 0), luma: fill(f.video.luma, 0), sat: fill(f.video.sat, 0), white: fill(f.video.white, 0) });
@@ -715,7 +765,9 @@ const MaiDetect = (() => {
     }
     let np = 0, no = 0;
     for (let i = 0; i < N; i++) if (lab[i] > 0) np++; else if (lab[i] < 0) no++;
-    if (np < 10 || no < 10) return null;
+    // (by the ring, a recording that's nearly all play — a clip of one song — has too little else to learn the cells
+    // from: the plays come from the ring alone)
+    if (np < 10 || (no < 10 && !byRing)) return null;
     const cd = new Float64Array(NC);
     for (let c = 0; c < NC; c++) {
       let sp = 0, so = 0, qp = 0, qo = 0;
@@ -727,7 +779,7 @@ const MaiDetect = (() => {
       cd[c] = (mp - mo) / Math.sqrt(Math.max(0, (vp + vo) / 2) + 1);
     }
     // (by the screen's dark stretches: its look learnt from its own cells only — not the player, the lights around it)
-    let cells = Array.from({ length: NC }, (_, c) => c).filter((c) => Math.abs(cd[c]) >= D.scrD && (!disp || disp.screen.has(c)))
+    let cells = no < 10 ? [] : Array.from({ length: NC }, (_, c) => c).filter((c) => Math.abs(cd[c]) >= D.scrD && (!disp || disp.screen.has(c)))
       .sort((x, y) => Math.abs(cd[y]) - Math.abs(cd[x])).slice(0, Math.max(D.scrMinCells, Math.round(NC * D.scrShare)));
     // (by the ring, the plays don't need the cells — a camera that moves has none to learn — only the edges around
     // them do, and those fall back on the game's usual timing)
@@ -852,7 +904,7 @@ const MaiDetect = (() => {
     const llr = playLLR(E, T, D);
     const sm = movMean(llr, Math.floor(D.heatSmooth / 2)), heat = new Float32Array(T);
     for (let t = 0; t < T; t++) heat[t] = E.cols.length ? 1 / (1 + Math.exp(-D.heatGain * sm[t])) : 0;
-    if (!E.cols.length) return { heat, songs: [], snaps: [] };
+    if (!E.cols.length) return { heat, songs: [], snaps: [], duo: null };
 
     const v = E.at ? f.video : null, times = v ? f.times : new Float64Array(0), N = times.length;
     const a = f.audio && f.audio.n >= 25 ? f.audio : null, hz = a ? a.hz || 25 : 25;
@@ -1222,6 +1274,8 @@ const MaiDetect = (() => {
       // audio under it and reading the screen)
       const where = p ? { cut: p.cut, end: p.end } : a ? { cut: ev.P0, end: ev.P1 } : null;
       const song = { start, end, ev, k, sure, flags, play: where };
+      // (a play the ring saw all the way through, as long as a song: a song even when it's the only one — a clip)
+      if (p && scr.byRing && sure && p.cut != null && p.end != null && p.end - p.cut >= D.normal[0]) song.ringSure = true;
       if (D.debug) song.dbg = { a: s.a, b: s.b, cut: sg.cut, mean: sg.mean, pos: sg.pos, scr: p || null };
       return song;
     });
@@ -1235,7 +1289,8 @@ const MaiDetect = (() => {
       s.end = Math.max(e, Math.min(dur, s.start + D.minClip));
       s.start = Math.round(s.start * 1000) / 1000; s.end = Math.min(dur, Math.round(s.end * 1000) / 1000);
     }
-    if (out.length < 2) for (const s of out) s.sure = false;
+    if (out.length < 2) for (const s of out) if (!s.ringSure) s.sure = false;
+    for (const s of out) delete s.ringSure;
 
     // snapping points: picture changes and sure changes of the screen (their k⁻ times), events, strong sound changes
     const snaps = [];
@@ -1265,7 +1320,7 @@ const MaiDetect = (() => {
       const r = Math.min(dur, Math.round(x * 1000) / 1000);
       if (x >= 0 && x <= dur && (!sn.length || r - sn[sn.length - 1] > D.snapDedupe)) sn.push(r);
     }
-    const res = { heat, songs: out, snaps: sn };
+    const res = { heat, songs: out, snaps: sn, duo: duoOf(f, D) };
     if (D.debug) res.dbg = { llr, sc, chgQ, sureQ, segs, screen: scr ? { cells: scr.cells, plays: scr.plays.length } : null };
     return res;
   }

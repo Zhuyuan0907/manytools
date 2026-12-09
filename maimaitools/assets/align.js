@@ -159,31 +159,42 @@ const MaiAlign = (() => {
     for (let i = 1; i < curve.length; i++) if (curve[i] > curve[k]) k = i;
     const frac = k > 0 && k < curve.length - 1 ? parabola(curve[k - 1], curve[k], curve[k + 1]) : 0;
     let lagSamples = (lf + k - 15 + frac) * H2 + s0 - r0;
-    // ---- finest: the waveforms themselves, ±100 ms around that (the onsets are off by up to ~50 ms: a room smears them) ----
+    // ---- finest: the waveforms themselves, ±150 ms around that (the onsets are off by up to ~50 ms: a room smears them) ----
     // Pre-emphasised (each sample minus 0.95 of the one before: the room's boom and the phone's low end count for
-    // little), correlated on three 8 s windows of the span: the speakers' sound through the room still lines up with
-    // the clean one to a fraction of a millisecond, the same in each window. Kept only when the windows agree.
+    // little), correlated on 8 s windows across all the two share (up to 12): the speakers' sound through the room
+    // still lines up with the clean one to a fraction of a millisecond. In a loud arcade each window's own peak is
+    // low (r ≈ 0.03), so what counts is the windows agreeing: kept when a third of them (3 at least) find the same lag
+    // within 1.5 ms — by chance that's under 1 %. (The game's own audio does that; an upload mastered differently
+    // seldom does, and keeps the onsets' lag.)
     const wave = (() => {
-      const W = 8 * SR, A0 = Math.max(SR, Math.floor(spanA * 160)), A1 = Math.min(rec.length - SR, Math.floor(spanB * 160)), R = Math.round(0.1 * SR);
-      if (A1 - A0 < W * 2) return null;
+      const W = 8 * SR, R = Math.round(0.15 * SR), L0 = Math.round(lagSamples);
+      const A0 = Math.max(SR, L0 + R + SR), A1 = Math.min(rec.length - SR, L0 + ref.length - R - SR);
+      if (A1 - A0 < W * 3) return null;
+      const n = Math.max(3, Math.min(12, Math.floor((A1 - A0) / W)));
       const pe = (x, i0, i1) => { const o = new Float32Array(Math.max(0, i1 - i0)); for (let i = Math.max(1, i0); i < i1; i++) o[i - i0] = x[i] - 0.95 * x[i - 1]; return o; };
-      const L0 = Math.round(lagSamples), per = [];
-      for (const c of [0.25, 0.5, 0.75]) {
-        const w0 = Math.round(A0 + (A1 - A0 - W) * c), a = pe(rec, w0, w0 + W), b = pe(ref, w0 - L0 - R, w0 + W - L0 + R);
+      const per = [];
+      for (let w = 0; w < n; w++) {
+        const w0 = Math.round(A0 + ((A1 - A0 - W) * w) / (n - 1)), a = pe(rec, w0, w0 + W), b = pe(ref, w0 - L0 - R, w0 + W - L0 + R);
         if (b.length < W + 2 * R) continue;
-        let na = 0; for (let i = 0; i < W; i += 2) na += a[i] * a[i];
-        // (lag d ↔ a[i] against b[i + R − d]; every 4th lag first, then each one near the best)
-        const at = (d) => { let s = 0, nb = 0; for (let i = 0; i < W; i += 2) { const y = b[i + R - d]; s += a[i] * y; nb += y * y; } return na && nb ? s / Math.sqrt(na * nb) : 0; };
+        // (lag d ↔ a[i] against b[i + R − d]; every 4th lag over every 4th sample first, then each lag near the best
+        // over every other sample)
+        const at = (d, st) => { let s = 0, na = 0, nb = 0; for (let i = 0; i < W; i += st) { const x = a[i], y = b[i + R - d]; s += x * y; na += x * x; nb += y * y; } return na && nb ? s / Math.sqrt(na * nb) : 0; };
         let bd = 0, br = -1;
-        for (let d = -R; d <= R; d += 4) { const r = at(d); if (r > br) { br = r; bd = d; } }
-        for (let d = bd - 4; d <= bd + 4; d++) { if (d === bd || Math.abs(d) > R) continue; const r = at(d); if (r > br) { br = r; bd = d; } }
-        const f = Math.abs(bd) < R ? parabola(at(bd - 1), br, at(bd + 1)) : 0;
+        for (let d = -R; d <= R; d += 4) { const r = at(d, 4); if (r > br) { br = r; bd = d; } }
+        br = at(bd, 2);
+        for (let d = bd - 6; d <= bd + 6; d++) { if (d === bd || Math.abs(d) > R) continue; const r = at(d, 2); if (r > br) { br = r; bd = d; } }
+        const f = Math.abs(bd) < R ? parabola(at(bd - 1, 2), br, at(bd + 1, 2)) : 0;
         per.push({ d: bd + f, r: br });
       }
-      if (per.length < 2) return null;
-      const ds = per.map((x) => x.d).sort((x, y) => x - y), med = ds[ds.length >> 1];
-      const close = per.filter((x) => Math.abs(x.d - med) <= 0.002 * SR && x.r > 0.03);
-      return close.length >= 2 ? { d: close.reduce((n, x) => n + x.d, 0) / close.length, r: Math.min(...close.map((x) => x.r)) } : null;
+      // the biggest group within 1.5 ms of one of them (ties: the stronger)
+      let g = [];
+      for (const p of per) {
+        const h = per.filter((x) => Math.abs(x.d - p.d) <= 0.0015 * SR);
+        if (h.length > g.length || (h.length === g.length && h.reduce((s, x) => s + x.r, 0) > g.reduce((s, x) => s + x.r, 0))) g = h;
+      }
+      if (g.length < Math.max(3, Math.ceil(per.length / 3))) return null;
+      const ds = g.map((x) => x.d).sort((x, y) => x - y), rs = g.map((x) => x.r).sort((x, y) => x - y);
+      return { d: ds[ds.length >> 1], r: rs[rs.length >> 1], n: g.length, of: per.length };
     })();
     if (wave) lagSamples = Math.round(lagSamples) + wave.d;
     // (the clocks drift apart a little — ~0.01 % — but measured over 20 s windows the lag wanders ±10 ms without a
@@ -193,7 +204,7 @@ const MaiAlign = (() => {
     const mid = (spanA + spanB) / 200;
     return {
       offset: lagSamples / SR, drift, mid, conf: best.agree.length / best.tot, cover: (best.agree.length * 3) / Math.min(rec.length, ref.length) * SR,
-      span: [spanA / 100, spanB / 100], peak: best.score, n: best.tot, fine: curve[k], wave: wave ? wave.r : 0,
+      span: [spanA / 100, spanB / 100], peak: best.score, n: best.tot, fine: curve[k], wave: wave ? wave.r : 0, waveN: wave ? `${wave.n}/${wave.of}` : '',
     };
   }
   // where ref's time τ is in rec (seconds), given align()'s result: rec = τ + lag(rec), lag(t) = offset + drift·(t − mid)

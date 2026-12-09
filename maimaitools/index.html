@@ -130,6 +130,7 @@
         </div>
         <div class="songs" id="songsPane">
           <div class="songs-head"><b id="songsTitle">歌曲</b><span id="songsSub"></span></div>
+          <div class="duo" id="duoBar" hidden></div>
           <ol class="slist" id="slist" aria-label="找到的歌"></ol>
           <div class="songs-foot">
             <button type="button" class="link-btn" id="addSong">＋ 在播放位置加一首</button>
@@ -206,6 +207,18 @@
                 <label><input type="radio" name="best" value="off"><span id="allLbl">全部</span></label>
               </div>
               <label class="sess" id="sessWrap" hidden><span class="set-label sub">場次</span><select id="kopSess" aria-label="算哪一場的總分"></select></label>
+            </div>
+          </div>
+          <div class="set duo-set" id="duoSet" hidden>
+            <span class="set-label" id="lblDuo">雙人</span>
+            <div class="duo-row">
+              <div class="seg two" role="radiogroup" aria-labelledby="lblDuo">
+                <label><input type="radio" name="duo" value="on" checked><span>放兩位的成績</span></label>
+                <label><input type="radio" name="duo" value="off"><span>只放我的</span></label>
+              </div>
+              <input type="text" id="nameL" class="duo-name" maxlength="16" placeholder="1P" aria-label="左邊玩家的名字" autocomplete="off" spellcheck="false">
+              <span class="duo-vs" aria-hidden="true">VS</span>
+              <input type="text" id="nameR" class="duo-name" maxlength="16" placeholder="2P" aria-label="右邊玩家的名字" autocomplete="off" spellcheck="false">
             </div>
           </div>
           <div class="set">

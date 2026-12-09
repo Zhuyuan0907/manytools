@@ -316,11 +316,15 @@
     rec.f = f;
     try { rec.det = MD.detect(f); }
     catch (e) { console.error(e); rec.det = { songs: [], heat: new Float32Array(Math.ceil(f.duration || 0)), snaps: [] }; }
+    // (two screens playing side by side: two players — each one's results read; the user is the left one until told)
+    rec.duo = rec.det.duo ? { on: true, me: 0 } : null;
     rec.status = 'ready';
     rec.secs = (performance.now() - rec.t0) / 1000;
     const ruled = !!(S.rule.s || S.rule.e);
     for (const d of rec.det.songs) {
-      const bad = d.flags.includes('cut-start') || d.flags.includes('cut-end') || d.flags.includes('short');
+      // (cut off at an end, or skipped, it's left unticked — but a result that shows before the file ends is a whole
+      // song: a clip of one)
+      const bad = d.flags.includes('cut-start') || (d.flags.includes('cut-end') && !(d.ev && d.ev.R0 != null)) || d.flags.includes('short');
       S.songs.push({ id: nextId++, rec, start: d.start, end: d.end, ev: d.ev || {}, play: d.play || null, sure: d.sure, flags: d.flags.slice(), on: d.sure && !bad, name: '', lock: { s: false, e: false }, info: null, audio: null });
     }
     recognize(rec);
@@ -372,7 +376,8 @@
     w.onerror = (e) => { e.preventDefault(); finish('error'); };
     w.postMessage({ file: rec.file, screen: new URL(WORKER('wScreen', 'assets/screen.js'), document.baseURI).href, db: { n: db.n, data: db.data.slice(0) },
       songs: songs.map((s) => ({ id: s.id, cut: s.play.cut, end: s.play.end, T0: s.ev.T0, R0: s.ev.R0, R1: s.ev.R1 })),
-      refs: rec.f && rec.f.video && rec.f.video.ringRefs ? rec.f.video.ringRefs.map((r) => ({ t: r.t })) : [] });
+      refs: rec.f && rec.f.video && rec.f.video.ringRefs ? rec.f.video.ringRefs.map((r) => ({ t: r.t })) : [],
+      duo: !!rec.duo, me: rec.duo ? rec.duo.me : 0 });
   }
   // what the screens said, into the song: the jacket's song (with this chart, when it has several), its level; a song
   // fixed by hand stays as it is
@@ -383,14 +388,38 @@
     if (top && top.r >= 0.5) {
       const cands = MaiSongs.byJacket(top.k);
       song = cands.find((x) => MaiSongs.sheet(x, info.type, info.diff || 'master')) || cands[0] || null;
-      sure = top.r >= 0.68 && (!second || top.r - second.r >= 0.08);
+      // (the screen found without its ring is less exact: never sure then)
+      sure = !info.bright && top.r >= 0.68 && (!second || top.r - second.r >= 0.08);
     }
     setSong(s, song, { diff: info.diff, type: info.type, sure });
-    Object.assign(s.info, {
-      ach: info.ach ? info.ach.value : null, achText: info.ach ? info.ach.text : null,
-      achSure: !!(info.ach && info.ach.conf >= 0.05 && info.ach.votes >= Math.min(2, info.ach.of)), crop: info.crop || null,
-      jk: info.jk, screen: info.screen,
-    });
+    const achOfRead = (a) => ({ ach: a ? a.value : null, achText: a ? a.text : null, achSure: !!(a && a.conf >= 0.05 && a.votes >= Math.min(2, a.of)) });
+    Object.assign(s.info, { ...achOfRead(info.ach), crop: info.crop || null, jk: info.jk, screen: info.screen });
+    if (info.bright) s.info.achSure = false;
+    // (two players: what each screen said, the user's side in the fields above)
+    if (info.sides) s.info.sides = info.sides.map((x) => ({ diff: x.diff, type: x.type, ...achOfRead(x.ach), crop: x.crop || null }));
+  }
+  // two players: the user is the other one — each song's fields (as they are now, hand-fixed or not) go back to the
+  // side they were, the other side's come in
+  function setMe(rec, me) {
+    if (!rec.duo || rec.duo.me === me) return;
+    const was = rec.duo.me;
+    rec.duo.me = me;
+    for (const s of songsOf(rec)) {
+      const i = s.info;
+      if (!i || !i.sides) continue;
+      i.sides[was] = { diff: i.diff, type: i.type, ach: i.ach, achText: i.achText, achSure: i.achSure, crop: i.crop };
+      const o = i.sides[me];
+      i.diff = o.diff; i.type = o.type; i.ach = o.ach; i.achText = o.achText; i.achSure = o.achSure; i.crop = o.crop;
+      const song = songOf(s), sh = song ? MaiSongs.sheet(song, i.type, i.diff) : null;
+      i.level = sh ? sh.level : null;
+    }
+  }
+  // the other player's reading of a song (two players), with its level — null when there isn't one
+  function rival(s) {
+    const i = s.info;
+    if (!s.rec.duo || !s.rec.duo.on || !i || !i.sides) return null;
+    const o = i.sides[1 - s.rec.duo.me], song = songOf(s), sh = song && o.diff ? MaiSongs.sheet(song, o.type || i.type, o.diff) : null;
+    return { ...o, level: sh ? sh.level : null };
   }
   // a song chosen for s (read, or picked by hand): its difficulty (the one read, else the hardest it has up to master),
   // chart type (the only one it has, else the one read), level; its clean audio looked for again
@@ -414,13 +443,16 @@
   }
   const songOf = (s) => (s.info && s.info.sid != null && window.MaiSongs ? MaiSongs.byId(s.info.sid) : null);
 
-  // ---------- each song's clean audio: found on YouTube, lined up with the recording (align.js) ----------
+  // ---------- each song's clean audio: the library's copy (or YouTube's), lined up with the recording (align.js) ----------
   const audioWait = [];
   let audioBusy = false, alignW = null, alignN = 0;
   const alignJobs = new Map();
   function queueAudio(s) {
     if (!songOf(s) || (s.audio && s.audio.mine)) return;
     s.audio = { state: 'find', msg: '找原曲中…', nudge: (s.audio && s.audio.nudge) || 0 };
+    // (the library asked at once: the server starts fetching the song's sound — slow the first time — while the songs
+    // before it are lined up)
+    s.audio.lib = MaiSongs.library(songOf(s), s.info && s.info.type).catch(() => []);
     if (!audioWait.includes(s)) audioWait.push(s);
     pumpAudio();
   }
@@ -458,36 +490,60 @@
   }
   async function findAudio(s) {
     const song = songOf(s), a = s.audio;
-    let cands = [];
-    try { cands = await MaiSongs.sources(song, playLen(s)); }
-    catch (e) { Object.assign(a, { state: 'error', msg: e.status === 429 ? '查太多次了，晚點再試' : 'YouTube 沒有回應，晚點再試' }); return; }
-    a.cands = cands;
-    if (!cands.length) { Object.assign(a, { state: 'none', msg: 'YouTube 上找不到這首' }); return; }
-    let best = null;
-    let keep = null;
-    for (const c of cands.slice(0, 3)) {
-      if (s.audio !== a || !S.songs.includes(s)) return;
-      const r = await tryAudio(s, a, c);
-      if (!r) continue;
-      if (!keep) keep = r;
-      if (!r.al || !fits(s, r.al)) continue;
-      if (r.al.cover >= 0.3) { best = r; break; }
-      if (!best || r.al.cover > best.al.cover) best = r;
+    const gone = () => s.audio !== a || !S.songs.includes(s);
+    let best = null, keep = null, failed = '';
+    // each source fetched and lined up: the best that lines up is used, the first that came at all is kept
+    const tryAll = async (list) => {
+      for (const c of list) {
+        if (gone()) return;
+        const r = await tryAudio(s, a, c);
+        if (r.error) { failed = failed || r.error; continue; }
+        if (!keep) keep = r;
+        if (!r.al || !fits(s, r.al)) continue;
+        if (!best || r.al.cover > best.al.cover) best = r;
+        if (r.al.cover >= 0.3) return;
+      }
+    };
+    // the game's own audio from the library first (what the cabinet played: it lines up to the millisecond)
+    Object.assign(a, { state: 'find', msg: '在曲庫找原曲…' }); soon();
+    let lib = [];
+    try { lib = await (a.lib || MaiSongs.library(song, s.info && s.info.type)); } catch {}
+    if (gone()) return;
+    a.cands = lib;
+    await tryAll(lib.slice(0, 1));
+    if (gone()) return;
+    // then YouTube's uploads (a song too new for the library, or its copy not lining up)
+    if (!best || best.al.cover < 0.15) {
+      Object.assign(a, { state: 'find', msg: '在 YouTube 找原曲…' }); soon();
+      let yt = null;
+      try { yt = await MaiSongs.sources(song, playLen(s)); } catch (e) { failed = failed || (e.status === 429 ? '查太多次了，晚點再試' : 'YouTube 沒有回應，晚點再試'); }
+      if (gone()) return;
+      if (yt) { a.cands = [...lib, ...yt]; if (!yt.length) failed = failed || 'YouTube 上也找不到'; await tryAll(yt.slice(0, 3)); }
+      if (gone()) return;
     }
-    if (s.audio !== a) return;
-    // (not lined up — a recording too noisy: the first one found stays, to be placed by hand)
-    if (!best || best.al.cover < 0.15) { Object.assign(a, { state: 'none', msg: '自動對不上，可以手動對齊', src: keep && keep.c, blob: keep && keep.blob, al: keep && keep.al, pk: keep && keep.pk }); return; }
-    Object.assign(a, { state: 'ok', src: best.c, blob: best.blob, al: best.al, pk: best.pk, msg: '' });
-    trimRetry(s);
+    if (best && best.al.cover >= 0.15) {
+      Object.assign(a, { state: 'ok', src: best.c, blob: best.blob, al: best.al, pk: best.pk, msg: '' });
+      // (the song's own sound lining up clearly is the surest sign it's this song: a title guessed from a blurred
+      // jacket stops being a guess)
+      if (s.info && !s.info.sure && !s.info.hand && (best.al.cover >= 0.3 || best.al.wave > 0)) s.info.sure = true;
+      trimRetry(s);
+      return;
+    }
+    // (not lined up — a recording too noisy: the first one that came stays, to be placed by hand)
+    if (keep) { Object.assign(a, { state: 'none', msg: '自動對不上，可以手動對齊', src: keep.c, blob: keep.blob, al: keep.al, pk: keep.pk }); return; }
+    // (none came at all: why, so it isn't taken for a timing problem — and the user's own file still works)
+    Object.assign(a, { state: 'error', msg: `${lib.length ? '' : '曲庫沒有這首，'}${failed || '原曲下載不了'}` });
   }
-  // one candidate: its sound fetched, lined up → { c, blob, al (null: not found), pk (both waveforms) } | null
+  // a server's answer, short enough for the row
+  const shortErr = (e) => { const m = String((e && e.message) || ''); return /擋住/.test(m) ? 'YouTube 暫時擋住了伺服器' : /^\d+$/.test(m) || !m ? '原曲下載不了' : m; };
+  // one source: its sound fetched, lined up → { c, blob, al (null: not found), pk (both waveforms) } | { error }
   async function tryAudio(s, a, c) {
-    Object.assign(a, { state: 'fetch', msg: `下載原曲：${c.title}` }); soon();
+    Object.assign(a, { state: 'fetch', msg: c.kind === 'lib' ? '從曲庫下載原曲…' : `下載原曲：${c.title}` }); soon();
     let blob;
-    try { blob = await MaiSongs.audio(c.id); } catch { return null; }
+    try { blob = await MaiSongs.audio(c); } catch (e) { return { error: shortErr(e) }; }
     Object.assign(a, { state: 'align', msg: '對齊時間軸中…' }); soon();
     const got = await alignSong(s, blob).catch(() => null);
-    return got ? { c, blob, al: got.al && got.al.span ? got.al : null, pk: got.pk } : null;
+    return got ? { c, blob, al: got.al && got.al.span ? got.al : null, pk: got.pk } : { error: '讀不了這個原曲' };
   }
   function alignSong(s, blob) {
     if (!alignW) {
@@ -507,7 +563,7 @@
     s.audio = a; soon();
     const r = await tryAudio(s, a, c);
     if (s.audio !== a) return;
-    if (!r) Object.assign(a, { state: 'error', msg: '這個沒辦法用，換一個試試' });
+    if (r.error) Object.assign(a, { state: 'error', msg: `${r.error}，換一個試試` });
     else { const good = !!r.al && r.al.cover >= 0.15 && fits(s, r.al, 600); Object.assign(a, { state: good ? 'ok' : 'none', src: c, blob: r.blob, al: r.al, pk: r.pk, msg: good ? '' : '自動對不上，可以手動對齊' }); }
     soon();
   }
@@ -681,6 +737,7 @@
     $('#recs').replaceChildren(...(ready.length > 1 ? ready.map((r) => el('button', { type: 'button', class: `rec-tab${r === rec ? ' on' : ''}`, title: r.name, onclick: () => pickRec(r) },
       el('span', { text: r.name }), el('b', { text: `${songsOf(r).length} 首` }))) : []));
     setText($('#songsTitle'), songs.length ? `找到 ${songs.length} 首` : '沒有找到歌');
+    renderDuo(rec);
     const reading = rec && (rec.recog === 'run' || rec.recog === 'wait'), finding = songs.some((s) => s.audio && /find|fetch|align/.test(s.audio.state));
     setText($('#songsSub'), reading ? `辨識歌名中 ${Math.round((rec.recogP || 0) * 100)}%` : finding ? '正在找原曲…' : rec && rec.ruled ? '已照你上次的習慣調整' : rec && songs.some((s) => !s.sure) ? '灰色的不太確定，請看一下' : '');
     // (not while a song's name is being typed: what's read arrives any time, and would take the typing with it)
@@ -698,6 +755,17 @@
     // (the open card follows what's read or found — not while something in it is being typed)
     if (cardFor && !card.hidden && !TL.drag && !(card.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName))) renderCard();
   }
+  // two players (two cabinets side by side, both read): which one is the user, or not two players after all
+  function renderDuo(rec) {
+    const bar = $('#duoBar'), d = rec && rec.duo;
+    bar.hidden = !d;
+    if (!d) return;
+    const side = (me, text) => el('button', { type: 'button', class: d.on && d.me === me ? 'on' : '', role: 'radio', 'aria-checked': String(d.on && d.me === me), text,
+      onclick: () => { d.on = true; setMe(rec, me); renderEdit(); } });
+    bar.replaceChildren(el('span', { class: 'duo-label', text: d.on ? '雙人：我在' : '兩台機台都在打' }),
+      el('div', { class: 'seg', role: 'radiogroup', 'aria-label': '我在哪一台' }, side(0, '左邊'), side(1, '右邊')),
+      el('button', { type: 'button', class: 'link-btn', text: d.on ? '不是雙人' : '', hidden: !d.on, onclick: () => { d.on = false; renderEdit(); } }));
+  }
   // the song's jacket when it's known, else its track start screen
   function songPic(s) {
     const song = songOf(s);
@@ -711,6 +779,9 @@
     const i = s.info, out = [], d = i && i.diff && window.MaiSongs ? MaiSongs.DIFF[i.diff] : null;
     if (d) out.push(el('b', { class: `diff d-${i.diff}`, text: `${d.short}${i.level ? ` ${i.level}` : ''}` }));
     if (i && i.ach != null) out.push(el('span', { class: `ach${i.achSure || i.hand ? '' : ' unsure'}`, text: `${i.ach.toFixed(4)}%` }));
+    // (two players: the other one's, quieter)
+    const o = rival(s);
+    if (o && o.ach != null) out.push(el('span', { class: `ach vs${o.achSure || o.hand ? '' : ' unsure'}`, title: '另一位玩家', text: `vs ${o.ach.toFixed(4)}%` }));
     return out;
   }
   // whether the clean audio is there
@@ -810,6 +881,22 @@
       soon();
     });
     const crop = i.crop ? (() => { const c = el('canvas', { class: 'sc-crop', width: i.crop.width, height: i.crop.height, title: '結算畫面上的數字' }); c.getContext('2d').drawImage(i.crop, 0, 0); return c; })() : null;
+    // (two players: the other one's difficulty and achievement, fixed here too)
+    const other = rival(s) ? i.sides[1 - s.rec.duo.me] : null;
+    const otherRow = other ? (() => {
+      const od = el('select', { class: 'sc-odiff', 'aria-label': '另一位玩家的難度' }, el('option', { value: '', text: '難度？' }),
+        ...MaiSongs.ORDER.filter((d) => !song || sheets.some((x) => x.d === d)).map((d) => el('option', { value: d, text: MaiSongs.DIFF[d].label, selected: other.diff === d })));
+      od.addEventListener('change', () => { other.diff = od.value || null; other.hand = true; soon(); });
+      const oa = el('input', { class: 'sc-ach', type: 'text', inputmode: 'decimal', value: other.ach != null ? other.ach.toFixed(4) : '', placeholder: '例如 99.5000', 'aria-label': '另一位玩家的達成率', maxlength: '8' });
+      oa.addEventListener('keydown', (e) => e.stopPropagation());
+      oa.addEventListener('change', () => {
+        const v = parseFloat(oa.value.replace(/[^\d.]/g, ''));
+        Object.assign(other, { ach: v >= 0 && v <= 101 ? Math.round(v * 1e4) / 1e4 : null, achSure: true, hand: true });
+        oa.value = other.ach != null ? other.ach.toFixed(4) : '';
+        soon();
+      });
+      return el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '對手', title: `${s.rec.duo.me === 0 ? '右' : '左'}邊玩家的難度和達成率` }), od, oa, el('span', { class: 'sc-unit', text: '%' }));
+    })() : null;
     // the clean audio
     const busy = a && (a.state === 'find' || a.state === 'fetch' || a.state === 'align');
     const src = a && a.state === 'ok' && a.src ? el('span', { class: 'sc-src', title: a.src.title }, el('b', { text: a.src.title }), el('small', { text: a.src.channel || '' }))
@@ -838,7 +925,8 @@
       el('div', { class: 'sc-body' },
         el('div', { class: 'sc-row sc-song' }, now, el('div', { class: 'sc-find' }, q, results)),
         el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '難度' }), diffs, typeSeg),
-        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '達成率' }), ach, el('span', { class: 'sc-unit', text: '%' }), crop),
+        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: other ? '我的' : '達成率', title: other ? '我的達成率' : null }), ach, el('span', { class: 'sc-unit', text: '%' }), crop),
+        otherRow,
         el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '原曲' }), src, byHand, others),
         el('div', { class: 'sc-row sc-linkrow' }, el('span', { class: 'sc-label' }),
           el('button', { type: 'button', class: 'btn small ghost', text: '用我的檔案…', onclick: () => pickFile.click(), disabled: !song && !s.audio }), pickFile, link),
@@ -1477,7 +1565,8 @@
 
   // ---------- step 3: export ----------
   function settings() {
-    return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false };
+    return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false,
+      duo: S.out.duo !== false, names: [S.out.nameL || '1P', S.out.nameR || '2P'] };
   }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
   // file names: the typed name (the song's title once it's known), else the recording's name and the song's number;
@@ -1494,7 +1583,7 @@
   }
   const filmName = (list) => `${sanitize(S.out.title.trim() || (list[0] ? list[0].rec.name.replace(/\.[^.]+$/, '') + (S.out.mode === 'kop' ? ' KOP' : ' 合輯') : '合輯'))}.mp4`;
   // what's drawn on the picture forces it to be made again (SDR); a film always is
-  const drawsOn = (st) => st.mode !== 'each' || st.badge;
+  const drawsOn = (st, list = chosen()) => st.mode !== 'each' || st.badge || (st.duo && list.some((s) => rival(s)));
 
   // ---------- KOP: the total of each song's best ----------
   // (KING of Performai counts the best result of each song: in Japan's freedom mode a song can be played again and
@@ -1561,6 +1650,12 @@
     $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || !st.clean;
     setText($('#liveVal'), `${Math.round(st.live * 100)}%`);
     $('#filmSet').hidden = !one;
+    // (two players: both results on the film or only the user's, and their names)
+    const duo = list.some((x) => rival(x));
+    $('#duoSet').hidden = !duo;
+    $('#xset').classList.toggle('has-duo', duo);
+    for (const i of $$('input[name=duo]')) { i.checked = i.value === (st.duo ? 'on' : 'off'); i.disabled = S.running; }
+    for (const [id, k] of [['#nameL', 'nameL'], ['#nameR', 'nameR']]) { const n = $(id); n.disabled = S.running || !st.duo; if (document.activeElement !== n) n.value = S.out[k] || ''; }
     $('#ktitle').placeholder = kop ? '例如 KOP8 預選' : '例如 段位認定';
     if (document.activeElement !== $('#ktitle')) $('#ktitle').value = st.title;
     // (KOP: the session it counts; each song's best only, or every play — in order, the total following each song's
@@ -1609,7 +1704,7 @@
         const name = songOf(g.plays[0]) ? songOf(g.plays[0]).t : titleOf(g.plays[0]);
         lines.push(line(null, `「${name}」打了 ${g.plays.length} 次，`, g.best ? el('b', { text: `最好 ${achOf(g.best).toFixed(4)}%（${nums([g.best])}）` }) : '都還沒有達成率'));
       }
-      lines.push(line(null, st.best || !repeats ? `影片放每首最好的一次（${list.length} 首），` : `影片照順序放全部 ${list.length} 次，`, '右上角顯示總分，最後是總分卡'));
+      lines.push(line(null, st.best || !repeats ? `影片放每首最好的一次（${list.length} 首），` : `影片照順序放全部 ${list.length} 次，`, '右上角顯示總分；最後一首出成績時，畫面轉灰、疊上總結，2 秒後淡出'));
       const noAch = sess.filter((x) => achOf(x) == null);
       if (noAch.length) lines.push(line('warn', `${nums(noAch)}沒有達成率（沒打完，或沒讀到：在歌曲資訊 ✎ 填上），不算進總分`));
       const unknown = sess.filter((x) => !(x.info && x.info.sid != null));
@@ -1620,6 +1715,9 @@
     const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (kop && x.info.ach != null && !x.info.achSure)));
     if (guessed.length) lines.push(line('warn', `${nums(guessed)}的${kop ? '歌名或達成率' : '歌名'}是猜的，請在歌曲資訊（✎）裡看一下`));
     if (st.badge) lines.push(line(null, '左上角放', el('b', { text: '歌名、難度' }), list.some((x) => !songOf(x)) ? '（還不知道歌名的就不放）' : ''));
+    const duos = list.filter((x) => rival(x));
+    if (duos.length && st.duo) lines.push(line(null, '雙人：出成績時下方並排兩位的達成率（', el('b', { text: `${st.names[0]} vs ${st.names[1]}` }), '），高的標 WIN',
+      one && !kop && duos.length >= 2 ? '；最後一首出成績時畫面轉灰，疊上兩位的勝場和每首成績' : ''));
     if (st.clean) lines.push(line(nClean < list.length ? 'warn' : null, nClean ? `疊上原曲（${nClean === list.length ? '每首' : `${nClean} 首`}），現場聲音留 ${Math.round(st.live * 100)}%` : '還沒有找到原曲，會用錄到的聲音'));
     if (copy) {
       if (!fade) lines.push(line(null, '畫面不重新壓縮：', el('b', { text: nHdr ? '原畫質、保留 HDR' : '原畫質' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
@@ -1657,7 +1755,7 @@
     renderOverall();
     renderStepper();
   }
-  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=best]')) n.addEventListener('change', () => {
+  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=best], input[name=duo]')) n.addEventListener('change', () => {
     const v = n.value;
     if (n.name === 'omode') S.out.mode = v; else S.out[n.name] = v === 'on';
     saveOut(); renderStep3();
@@ -1687,6 +1785,10 @@
   $('#ktitle').addEventListener('input', () => { S.out.title = $('#ktitle').value.slice(0, 60); saveOut(); renderOutputs(); });
   $('#kopSess').addEventListener('change', () => { const v = $('#kopSess').value; S.kopPick = v === 'all' ? 'all' : +v; renderStep3(); });
   $('#ktitle').addEventListener('keydown', (e) => e.stopPropagation());
+  for (const [id, k] of [['#nameL', 'nameL'], ['#nameR', 'nameR']]) {
+    $(id).addEventListener('input', () => { S.out[k] = $(id).value.trim().slice(0, 16); saveOut(); });
+    $(id).addEventListener('keydown', (e) => e.stopPropagation());
+  }
   function jobOf(s) { return S.queue.find((j) => j.songs.includes(s)); }
   function statusText(j) {
     if (!j || j.run === 'idle') return '';
@@ -1799,39 +1901,69 @@
     const len = s.end - s.start, r0 = s.ev && s.ev.R0 != null ? s.ev.R0 - s.start : len - 10;
     return Math.max(0, Math.min(r0 + 2.2, len - 3.1));
   };
+  // A KOP film's close, over its last result (clip time): from when the result has shown its number, the picture goes
+  // grey (in), the summary stays (hold), then everything fades out, the recording's sound going on under it
+  const FIN = { in: 0.45, hold: 2, out: 1 };
+  const finaleAt = (s) => (s.ev && s.ev.R0 != null ? s.ev.R0 - s.start : s.end - s.start - 10) + 2.2;
   // An output's pieces: each song's clip (its card, its clean audio); a KOP film also the total at the top right —
-  // each song's best so far, added up, counting up at each result that beats its song's best — and a closing card.
-  // (A plain film is only the songs, one after another: TRACK 1 / 4 …)
+  // each song's best so far, added up, counting up at each result that beats its song's best — and its close laid
+  // over the last result. (A plain film is only the songs, one after another: TRACK 1 / 4 …)
   async function itemsFor(list, st, film) {
     const { w: W, h: H } = outSize(list, st.maxShort), n = list.length, entries = list.map(entryOf);
+    // (what the overlays are sized by: the output's height, or a portrait one's width)
+    const U = Math.min(W, H);
     const items = [], kop = film && st.mode === 'kop' ? kopOf(list) : null;
     const atlas = kop ? await MaiOverlay.atlas() : null;
     const slots = kop ? kop.slots.map((g) => entryOf(g.plays[0])) : [];
     const best = kop ? kop.slots.map(() => null) : [], tries = kop ? kop.slots.map(() => 0) : [];
-    let sum = 0;
+    let sum = 0, lastFrom = 0;
     for (let k = 0; k < n; k++) {
       const s = list[k], e = entries[k], it = { kind: 'clip', file: s.rec.file, start: s.start, end: s.end, mix: mixOf(s, st) };
       const slot = kop ? kop.slots.findIndex((g) => g.plays.includes(s)) : -1;
       if (slot >= 0) tries[slot]++;
       const label = !film ? '' : kop ? `TRACK ${slot + 1} / ${slots.length}${!st.best && tries[slot] > 1 ? `・第 ${tries[slot]} 次` : ''}` : `TRACK ${k + 1} / ${n}`;
-      if (st.badge && songOf(s)) it.badge = await MaiOverlay.badge(e, H, { label });
+      // (two players, shown both: each one's chart on the card, their results side by side when the result shows)
+      const o = st.duo ? rival(s) : null, me = o ? s.rec.duo.me : 0;
+      const pair = o ? (me === 0 ? [e, o] : [o, e]) : null;
+      if (st.badge && songOf(s)) it.badge = await MaiOverlay.badge(e, U, { label, duo: pair && pair.map((x, i) => ({ name: st.names[i], diff: x.diff, level: x.level })) });
+      if (pair) {
+        const v = await MaiOverlay.vs(pair.map((x, i) => ({ name: st.names[i], ach: x.ach, rank: x.ach != null ? MaiSongs.rank(x.ach) : '' })), U, W, H);
+        it.vs = { ...v, at: resultAt(s) };
+      }
       if (kop) {
         const a = achOf(s), prev = best[slot], up = a != null && (prev == null || a > prev), before = best.slice();
         if (up) best[slot] = a;
         const to = best.reduce((x, v) => x + (v || 0), 0);
-        const h = await MaiOverlay.hud(slots, slot, before, best.slice(), H, W);
+        const h = await MaiOverlay.hud(slots, slot, before, best.slice(), U, W);
         it.hud = { ...h, at: resultAt(s), from: sum, to, atlas,
-          plus: up ? await MaiOverlay.plus(to - sum, H, prev != null) : a != null ? await MaiOverlay.note(`沒有超過最佳 ${prev.toFixed(4)}%`, H) : null };
+          plus: up ? await MaiOverlay.plus(to - sum, U, prev != null) : a != null ? await MaiOverlay.note(`沒有超過最佳 ${prev.toFixed(4)}%`, U) : null };
+        lastFrom = sum;
         sum = to;
       }
       items.push(it);
     }
-    if (kop) {
+    // the close, on the last clip: what's on it gives way to a summary; the clip runs (past where it was to stop, if
+    // need be) to the fade's end
+    const close = (bmp, total) => {
+      const last = items[n - 1], s = list[n - 1], dur = s.rec.info ? s.rec.info.duration : Infinity;
+      const at = Math.max(1, Math.min(finaleAt(s), dur - s.start - FIN.in - FIN.hold - FIN.out - 0.1));
+      last.end = Math.min(dur, s.start + at + FIN.in + FIN.hold + FIN.out);
+      last.fadeOut = FIN.out;
+      last.finale = { at, in: FIN.in, bmp, total };
+      return last;
+    };
+    if (kop && n) {
+      // (a KOP: the total panel and its "+…" give way, the total counting up from the songs before to the end)
       const ends = kop.slots.filter((g) => g.best).map((g) => ({ ...entryOf(g.best), plays: g.plays.filter((x) => achOf(x) != null).length }));
-      const o = await MaiOverlay.outro({ title: st.title, entries: ends }, W, H, MaiSongs.rank);
-      items.push({ kind: 'card', dur: 5.5, bmp: o.bmp, total: { atlas, to: sum, at: 0.5, dur: 2.2, x: o.number.x, y: o.number.y, h: o.number.h, align: 'center' } });
+      const o = await MaiOverlay.outro({ title: st.title, entries: ends }, W, H, MaiSongs.rank, true);
+      const last = close(o.bmp, { atlas, from: lastFrom, to: sum, dur: 1.2, x: o.number.x, y: o.number.y, h: o.number.h });
+      if (last.hud) Object.assign(last.hud, { plus: null, to: last.hud.from, after: last.hud.before });
+    } else if (film && st.duo && n) {
+      // (two players' songs, two or more: how many each won, every song's pair, their totals)
+      const duels = list.filter((x) => rival(x)).map((x) => { const e = entryOf(x), o = rival(x); return { title: e.title, artist: e.artist, jacket: e.jacket, a: x.rec.duo.me === 0 ? [e.ach, o.ach] : [o.ach, e.ach] }; });
+      if (duels.length >= 2) close((await MaiOverlay.duel({ title: st.title, names: st.names, entries: duels }, W, H)).bmp, null);
     }
-    return { items, size: drawsOn(st) ? { w: W, h: H } : null };
+    return { items, size: drawsOn(st, list) ? { w: W, h: H } : null };
   }
 
   let exWorker = null;
@@ -1863,7 +1995,7 @@
         const jobs = [];
         for (const j of S.queue) {
           const { items, size } = await itemsFor(j.songs, st, film);
-          jobs.push({ id: j.id, name: j.name, handle: j.handle || undefined, items, opts: { fade: st.fade, maxShort: st.maxShort, keepHdr: st.keepHdr && !drawsOn(st), live: st.live, size } });
+          jobs.push({ id: j.id, name: j.name, handle: j.handle || undefined, items, opts: { fade: st.fade, maxShort: st.maxShort, keepHdr: st.keepHdr && !drawsOn(st, j.songs), live: st.live, size } });
         }
         await exportJobs(jobs);
       }

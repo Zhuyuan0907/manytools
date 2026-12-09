@@ -3,7 +3,10 @@
    Pictures are { data (RGBA), width, height }. All geometry is in the canonical screen: the play screen's white
    judgement ring is the unit circle, origin at its centre, +u right, +v down; its 8 dots (the buttons) sit at
    22.5° + 45°·k clockwise from up.
-     MaiScreen.ring(img) → { H, Hi, err, dots, inliers } | null    (from a play frame: H canonical → picture)
+     MaiScreen.ring(img, { not }) → { H, Hi, err, dots, inliers, e } | null   (from a play frame: H canonical → picture;
+                                    e its ellipse; not: another screen's, left out)
+     MaiScreen.mirrorScreen(img, H) → H | null                     (the other of two screens side by side, its ring unseen)
+     MaiScreen.brightScreen(img) → { H, e } | null                 (no ring: a bright screen's round edge, the camera level)
      MaiScreen.warp(img, H, [u0, v0, u1, v1], ppu) → picture       (that box of the canonical screen, ppu px a unit)
      MaiScreen.digits(img, H) → { value, text, conf } | null        (the result screen's achievement, e.g. 97.1567)
      MaiScreen.jacketDesc(img, H, where, dx, dy, ds) → Float32Array (D×D×3, z-scored; where: 'track' | 'result')
@@ -312,14 +315,25 @@ const MaiScreen = (() => {
     v.sort((a, b) => a - b);
     return v.length ? v[v.length >> 1] : NaN;
   }
+  // (another ring's points left out — inside its ellipse made 1.3× as big, e in the picture's pixels, the points at
+  // 1/k: a second screen beside the first, two players' cabinets side by side)
+  function without(xs, ys, e, k) {
+    const ct = Math.cos(e.th), st = Math.sin(e.th), cx = e.cx / k, cy = e.cy / k, a = (e.a / k) * 1.3, b = (e.b / k) * 1.3, ox = [], oy = [];
+    for (let i = 0; i < xs.length; i++) {
+      const dx = xs[i] - cx, dy = ys[i] - cy, u = (dx * ct + dy * st) / a, v = (-dx * st + dy * ct) / b;
+      if (u * u + v * v > 1) { ox.push(xs[i]); oy.push(ys[i]); }
+    }
+    return { xs: ox, ys: oy };
+  }
   // at a glance (for every second of a recording): is the play screen's ring here — a big ellipse most of whose
   // length is a thin bright line, with thick spots on it every 45° (its dots)? → { score 0…1, cover, dots, inner
   // (innerLuma), e (the ellipse, in img's pixels) }. Drawn small (about 640 px across) it takes a few tens of
-  // milliseconds.
-  function ringScore(img) {
+  // milliseconds. o.not: an ellipse (img's pixels) whose ring isn't the one looked for.
+  function ringScore(img, o = {}) {
     const k = Math.max(1, Math.round(img.width / 640)), s = shrink(img, k);
-    const { xs, ys } = ridges(s.Y, s.S, s.w, s.h, 3);
+    let { xs, ys } = ridges(s.Y, s.S, s.w, s.h, 3);
     if (xs.length > 40000) return { score: 0, cover: 0, dots: 0 };   // (a busy picture: text and lights everywhere)
+    if (o.not) ({ xs, ys } = without(xs, ys, o.not, k));
     const fit = ringFit(xs, ys, s.w, s.h, true);
     if (!fit || fit.cover < 0.5) return { score: 0, cover: fit ? fit.cover : 0, dots: 0 };
     const e = fit.e, th = thickness(s.Y, s.w, s.h, e, 115), med = Float32Array.from(th).sort()[360];
@@ -346,10 +360,12 @@ const MaiScreen = (() => {
       e: { cx: e.cx * k, cy: e.cy * k, a: e.a * k, b: e.b * k, th: e.th } };
   }
 
-  // the screen from one play frame (null when there's no clear ring with its dots)
-  function ring(img) {
+  // the screen from one play frame (null when there's no clear ring with its dots); o.not: an ellipse (the picture's
+  // pixels) whose ring isn't the one looked for — the other of two screens side by side
+  function ring(img, o = {}) {
     const k = img.width > 1400 ? 2 : 1, s = shrink(img, k);
-    const { xs, ys } = ridges(s.Y, s.S, s.w, s.h, Math.max(3, Math.round(8 / k)));
+    let { xs, ys } = ridges(s.Y, s.S, s.w, s.h, Math.max(3, Math.round(8 / k)));
+    if (o.not) ({ xs, ys } = without(xs, ys, o.not, k));
     const fit = ringFit(xs, ys, s.w, s.h);
     if (!fit || fit.cover < 0.5) return null;
     const e = fit.e, th = thickness(s.Y, s.w, s.h, e, 115);
@@ -408,7 +424,7 @@ const MaiScreen = (() => {
     const S = [k, 0, 0, 0, k, 0, 0, 0, 1], Hf = mul3(S, H), Hi = inv3(Hf);
     if (!Hi) return null;
     const ef = { cx: e.cx * k, cy: e.cy * k, a: e.a * k, b: e.b * k, th: e.th };
-    return { H: Hf, Hi, err: ringErr(Hi, ef), dots: pairs.map((q) => q.idx).sort(), inliers: fit.inliers, cover: fit.cover, size: e.a * k };
+    return { H: Hf, Hi, err: ringErr(Hi, ef), dots: pairs.map((q) => q.idx).sort(), inliers: fit.inliers, cover: fit.cover, size: e.a * k, e: ef };
   }
 
   // ---------- a camera that moved since the ring was seen ----------
@@ -455,6 +471,94 @@ const MaiScreen = (() => {
     // the best count, the moved ones under 45%: this is less exact than the ring, so a screen that stayed keeps H)
     if (best.n < N * 0.6 || here.n >= best.n * 0.6) return H;
     return mul3([best.s, 0, (1 - best.s) * cx + best.tx, 0, best.s, (1 - best.s) * cy + best.ty, 0, 0, 1], H);
+  }
+
+  // The screen without its ring (a player who keeps the movie on: the ring coloured, faint, or hidden by a head): on a
+  // bright screen — the track start or the result — its round edge, the screen bright inside, the dark border outside.
+  // Edges (Sobel, thinned along their direction, about 640 px across) that fall from bright inside to dark outside of
+  // the ellipse found in them (ringFit's search), most of the way round; then the mapping that puts the unit circle
+  // there with the screen's horizontal kept level (a camera held level: yaw and pitch only), followed. → { H, e } | null
+  function brightScreen(img) {
+    const k = Math.max(1, Math.round(img.width / 640)), s = shrink(img, k), w = s.w, h = s.h, Y = s.Y;
+    const G = new Float32Array(w * h), A = new Float32Array(w * h);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const gx = Y[i - w + 1] + 2 * Y[i + 1] + Y[i + w + 1] - Y[i - w - 1] - 2 * Y[i - 1] - Y[i + w - 1];
+      const gy = Y[i + w - 1] + 2 * Y[i + w] + Y[i + w + 1] - Y[i - w - 1] - 2 * Y[i - w] - Y[i - w + 1];
+      G[i] = Math.hypot(gx, gy); A[i] = Math.atan2(gy, gx);
+    }
+    const xs = [], ys = [];
+    for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) {
+      const i = y * w + x, g = G[i];
+      if (g < 120) continue;
+      const dx = Math.round(Math.cos(A[i])), dy = Math.round(Math.sin(A[i]));
+      if (g >= G[i + dy * w + dx] && g >= G[i - dy * w - dx]) { xs.push(x); ys.push(y); }
+    }
+    if (xs.length < 200 || xs.length > 60000) return null;
+    // (bright inside, dark outside, most of the way round — not the cabinet's white rim around the dark border: an
+    // ellipse that isn't the screen gives its points up and the next one is tried)
+    const isScreen = (e) => {
+      const ct = Math.cos(e.th), st = Math.sin(e.th);
+      let inner = 0, drop = 0, seen = 0;
+      for (let q = 0; q < 48; q++) {
+        const t = (q / 48) * 2 * Math.PI, at = (r) => { const x = Math.round(e.cx + r * (e.a * Math.cos(t) * ct - e.b * Math.sin(t) * st)), y = Math.round(e.cy + r * (e.a * Math.cos(t) * st + e.b * Math.sin(t) * ct)); return x >= 0 && y >= 0 && x < w && y < h ? Y[y * w + x] : -1; };
+        const a = at(0.9), b = at(1.08);
+        if (a < 0 || b < 0) continue;
+        seen++; inner += a;
+        if (a - b > 25) drop++;
+      }
+      return seen >= 24 && drop >= seen * 0.6 && inner / seen >= 60;
+    };
+    let px = xs, py = ys, e = null;
+    for (let tries = 0; tries < 4 && !e && px.length >= 200; tries++) {
+      const fit = ringFit(px, py, w, h, false);
+      if (!fit || fit.cover < 0.55) break;
+      if (isScreen(fit.e)) { e = fit.e; break; }
+      const kx = [], ky = [];
+      for (let i = 0; i < px.length; i++) if (sampson(fit.p, px[i], py[i]) >= 3) { kx.push(px[i]); ky.push(py[i]); }
+      px = kx; py = ky;
+    }
+    if (!e) return null;
+    const ct = Math.cos(e.th), st = Math.sin(e.th);
+    // the ellipse's shape Σ = R diag(a², b²) Rᵀ (in the picture's pixels); M with M Mᵀ = Σ and M·(1, 0) level
+    const ef = { cx: e.cx * k, cy: e.cy * k, a: e.a * k, b: e.b * k, th: e.th };
+    const a2 = ef.a * ef.a, b2 = ef.b * ef.b, s11 = a2 * ct * ct + b2 * st * st, s22 = a2 * st * st + b2 * ct * ct, s12 = (a2 - b2) * ct * st;
+    const m22 = Math.sqrt(s22), m12 = s12 / m22, m11 = Math.sqrt(Math.max(1e-6, s11 - m12 * m12));
+    const H = [m11 / EDGE, m12 / EDGE, ef.cx, 0, m22 / EDGE, ef.cy, 0, 0, 1];
+    return { H: follow(img, H), e: ef };
+  }
+
+  // The other of two screens side by side (two players' cabinets) when its ring can't be seen (a coloured ring over a
+  // movie): from a camera between them the two look like each other's mirror image, so the first one's H mirrored
+  // about a vertical line (the canonical screen kept the right way round: H' = flip(x about xm) · H · flip(u)), the
+  // line searched across the picture for where the round edge shows best — a bright screen inside, the dark border
+  // outside (a track start or result screen) — then followed. → H | null (no clear edge there)
+  function mirrorScreen(img, H) {
+    const W = img.width, Hh = img.height, d = img.data, N = 64, Dd = 0.035;
+    const lum = (x, y) => { const xi = x | 0, yi = y | 0; if (x < 0 || y < 0 || xi >= W || yi >= Hh) return -1; const o = (yi * W + xi) * 4; return 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2]; };
+    const [cx] = apply(H, 0, 0), [ex, ey] = apply(H, 1, 0), [ox, oy] = apply(H, 0, 0), R = Math.hypot(ex - ox, ey - oy);
+    const edge = (Hm) => {
+      let n = 0, seen = 0;
+      for (let k = 0; k < N; k++) {
+        const a = (k / N) * 2 * Math.PI, ux = Math.sin(a), uy = -Math.cos(a);
+        const [x0, y0] = apply(Hm, (EDGE - Dd) * ux, (EDGE - Dd) * uy), [x1, y1] = apply(Hm, (EDGE + Dd) * ux, (EDGE + Dd) * uy);
+        const l0 = lum(x0, y0), l1 = lum(x1, y1);
+        if (l0 < 0 || l1 < 0) continue;
+        seen++;
+        if (l0 - l1 > 16) n++;
+      }
+      return seen >= N * 0.5 ? n / N : 0;
+    };
+    const flipU = [-1, 0, 0, 0, 1, 0, 0, 0, 1];
+    let best = null;
+    // (the other centre 2·xm − cx on the far side, at least two screens' width from this one)
+    const side = cx > W / 2 ? -1 : 1;
+    for (let x2 = cx + side * 2.2 * R; side < 0 ? x2 >= 0.3 * R : x2 <= W - 0.3 * R; x2 += side * 0.02 * R) {
+      const xm = (x2 + cx) / 2, Hm = mul3(mul3([-1, 0, 2 * xm, 0, 1, 0, 0, 0, 1], H), flipU), sc = edge(Hm);
+      if (!best || sc > best.sc) best = { sc, Hm };
+    }
+    if (!best || best.sc < 0.55) return null;
+    return follow(img, best.Hm);
   }
 
   // ---------- reading the screen ----------
@@ -614,9 +718,10 @@ const MaiScreen = (() => {
     return digEx;
   }
   // the shift that best lays a row's mask over the reference (correlation of the masks over their overlap)
-  function alignRow(ref, a) {
+  // (wide: a screen found less exactly — mirrored from its neighbour's — searched ±40 px every 2, then ±2 around the best)
+  function alignRow(ref, a, wide) {
     let best = null;
-    for (let dy = -8; dy <= 8; dy++) for (let dx = -16; dx <= 16; dx++) {
+    const at = (dx, dy) => {
       let s = 0, n = 0;
       for (let y = 2; y < ref.h - 2; y++) {
         const yy = y + dy; if (yy < 0 || yy >= a.h) continue;
@@ -624,17 +729,45 @@ const MaiScreen = (() => {
       }
       const r = n ? s / n : -1;
       if (!best || r > best.r) best = { dx, dy, r };
-    }
+    };
+    if (!wide) { for (let dy = -8; dy <= 8; dy++) for (let dx = -16; dx <= 16; dx++) at(dx, dy); return best; }
+    for (let dy = -40; dy <= 40; dy += 2) for (let dx = -40; dx <= 40; dx += 2) at(dx, dy);
+    const c = best;
+    for (let dy = c.dy - 2; dy <= c.dy + 2; dy++) for (let dx = c.dx - 2; dx <= c.dx + 2; dx++) at(dx, dy);
     return best;
   }
   // → { value, text, conf (the smallest margin between a cell's best and second-best digit), fit (how well the row
   // lay over the reference) } — null when there's no such row here. The dot and the decimals stay put; the integer
   // digits run leftwards from the dot ("100.7133%" starts a digit further left than "98.8226%"), and an integer part
   // of three digits can only be 100 or 101.
-  function digits(img, H) {
+  // (a picture with a colour cast — a stream's white balance, a purple room — leaves the glyphs too pale for the fixed
+  // colours: then they're what's clearly warmer than the rest of the row, red minus blue split by Otsu's threshold)
+  function rowWarm(p, pic) {
+    const n = pic.width * pic.height, d = pic.data, rb = new Int16Array(n), hist = new Float64Array(511);
+    for (let i = 0; i < n; i++) { rb[i] = d[i * 4] - d[i * 4 + 2]; hist[rb[i] + 255]++; }
+    let sum = 0; for (let k = 0; k < 511; k++) sum += k * hist[k];
+    let wB = 0, sB = 0, best = -1, thr = 0;
+    for (let k = 0; k < 511; k++) {
+      wB += hist[k]; if (!wB || wB === n) continue;
+      sB += k * hist[k];
+      const mB = sB / wB, mF = (sum - sB) / (n - wB), v = wB * (n - wB) * (mB - mF) ** 2;
+      if (v > best) { best = v; thr = k - 255; }
+    }
+    const m = new Float32Array(n);
+    for (let i = 0; i < n; i++) m[i] = d[i * 4 + 3] && rb[i] > thr ? 1 : 0;
+    return { ...p, m };
+  }
+  function digits(img, H, wide) {
     const ex = digData();
     if (!ex) return null;
-    const p = rowOf(warp(img, H, DIG.box, DIG.ppu)), al = alignRow(digRef, p);
+    // (wide: the box itself bigger, so the row can be found further from where H says)
+    const pad = wide ? 40 / DIG.ppu : 0, box = wide ? [DIG.box[0] - pad, DIG.box[1] - pad, DIG.box[2] + pad, DIG.box[3] + pad] : DIG.box;
+    const pic = warp(img, H, box, DIG.ppu), off = wide ? 40 : 0;
+    let p = rowOf(pic), al = alignRow(digRef, p, wide);
+    // (the warm mask lays over other bright screens more easily — a transition's pink pattern — so it has to fit better:
+    // real rows fit 0.19–0.23 that way)
+    if (!al || al.r < 0.08) { p = rowWarm(p, pic); al = alignRow(digRef, p, wide); if (al && al.r < 0.15) al = null; }
+    if (al && off) al = { ...al, dx: al.dx + off, dy: al.dy + off };
     if (!al || al.r < 0.08) return null;
     const [c0, c1] = DIG.cells, pitch = c1[0] - c0[0], xl = c0[0] - pitch + al.dx;
     // a third integer digit: mostly glyph in the middle of where a cell left of the first would be (the "1" of
@@ -642,32 +775,42 @@ const MaiScreen = (() => {
     let cov = 0, tot = 0;
     for (let y = c0[1] + al.dy + 10; y < c0[2] + al.dy - 10; y++) for (let x = Math.round(xl - pitch * 0.15); x < Math.round(xl + pitch * 0.15); x++) { if (x < 0 || y < 0 || x >= p.w || y >= p.h) continue; tot++; cov += p.m[y * p.w + x]; }
     const three = tot > 0 && cov / tot > 0.5;
-    const cells = (three ? [[c0[0] - pitch, c0[1], c0[2], c0[3], true]] : []).concat(DIG.cells.map((c, k) => [...c, k < 2]));
-    const nInt = cells.length - 4;
-    let text = '', conf = Infinity;
-    cells.forEach(([cx, t, b, cw, big], k) => {
-      const ds = [];
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -3; dx <= 3; dx++) ds.push(cellDesc(p, cx + al.dx + dx, t + al.dy + dy, b + al.dy + dy, cw));
-      // (exemplars of the other size count a little less, and only for digits this size has none of)
-      const have = new Set(ex.filter((e) => e.big === big).map((e) => e.d)), by = new Float32Array(10).fill(-9);
-      for (const e of ex) {
-        if (e.big !== big && have.has(e.d)) continue;
-        let r = -9;
-        for (const q of ds) { let s = 0; for (let i = 0; i < q.length; i++) s += q[i] * e.v[i]; if (s > r) r = s; }
-        r = r / (CW * CH) - (e.big !== big ? 0.03 : 0);
-        if (r > by[e.d]) by[e.d] = r;
-      }
-      const allowed = nInt === 3 ? [[1], [0], [0, 1]][k] : null;
-      let a = -1; for (let d = 0; d < 10; d++) if ((!allowed || allowed.includes(d)) && (a < 0 || by[d] > by[a])) a = d;
-      let b2 = -9; for (let d = 0; d < 10; d++) if (d !== a && (!allowed || allowed.includes(d)) && by[d] > b2) b2 = by[d];
-      text += (k === nInt ? '.' : '') + a;
-      if (b2 > -9) conf = Math.min(conf, by[a] - b2);
-    });
+    // the row read with 2 integer digits or 3 (100, 101): each cell's best digit and its margin; how well the integer
+    // digits matched (a frame reaching into the cell left of the first can pass for the "1" of 100 — when "99" reads
+    // better as two digits, it's two; a two-digit number can't start with 0)
+    const read = (three) => {
+      const cells = (three ? [[c0[0] - pitch, c0[1], c0[2], c0[3], true]] : []).concat(DIG.cells.map((c, k) => [...c, k < 2]));
+      const nInt = cells.length - 4;
+      let text = '', conf = Infinity, intScore = 0;
+      cells.forEach(([cx, t, b, cw, big], k) => {
+        const ds = [];
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -3; dx <= 3; dx++) ds.push(cellDesc(p, cx + al.dx + dx, t + al.dy + dy, b + al.dy + dy, cw));
+        // (exemplars of the other size count a little less, and only for digits this size has none of)
+        const have = new Set(ex.filter((e) => e.big === big).map((e) => e.d)), by = new Float32Array(10).fill(-9);
+        for (const e of ex) {
+          if (e.big !== big && have.has(e.d)) continue;
+          let r = -9;
+          for (const q of ds) { let s = 0; for (let i = 0; i < q.length; i++) s += q[i] * e.v[i]; if (s > r) r = s; }
+          r = r / (CW * CH) - (e.big !== big ? 0.03 : 0);
+          if (r > by[e.d]) by[e.d] = r;
+        }
+        const allowed = nInt === 3 ? [[1], [0], [0, 1]][k] : nInt === 2 && k === 0 ? [1, 2, 3, 4, 5, 6, 7, 8, 9] : null;
+        let a = -1; for (let d = 0; d < 10; d++) if ((!allowed || allowed.includes(d)) && (a < 0 || by[d] > by[a])) a = d;
+        let b2 = -9; for (let d = 0; d < 10; d++) if (d !== a && (!allowed || allowed.includes(d)) && by[d] > b2) b2 = by[d];
+        text += (k === nInt ? '.' : '') + a;
+        if (k < nInt) intScore += by[a] / nInt;
+        if (b2 > -9) conf = Math.min(conf, by[a] - b2);
+      });
+      return { text, conf, intScore };
+    };
+    let r = read(three);
+    if (three) { const r2 = read(false); if (r2.intScore > r.intScore) r = r2; }
+    const { text, conf } = r;
     const value = +text;
     if (!(value >= 0 && value <= 101) || (value > 101 - 1e-9 && value !== 101)) return null;
     return { value, text, conf: isFinite(conf) ? conf : 1, fit: al.r };
   }
 
-  return { LAYOUT, JD, ring, ringScore, follow, warp, apply, inv3, dlt, jacketDesc, descOf, matchJacket, difficulty, chartType, digits, hsv, cellDesc, rowOf, _: { fitConic, ellipseOf, ringErr, refine, shrink, ridges, ringFit, thickness, alignRow } };
+  return { LAYOUT, JD, ring, ringScore, follow, mirrorScreen, brightScreen, warp, apply, inv3, dlt, jacketDesc, descOf, matchJacket, difficulty, chartType, digits, hsv, cellDesc, rowOf, _: { fitConic, ellipseOf, ringErr, refine, shrink, ridges, ringFit, thickness, alignRow } };
 })();
 if (typeof module === 'object' && module.exports) module.exports = MaiScreen; else self.MaiScreen = MaiScreen;

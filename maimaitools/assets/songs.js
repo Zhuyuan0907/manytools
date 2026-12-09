@@ -1,12 +1,14 @@
 /* maimai 剪輯's song list (from this server, server/maimai.js): every song, its jacket and charts; a search; the
-   ranks; and the song's own audio found on YouTube for laying under a recording (through the download tool's search
+   ranks; and the song's own audio for laying under a recording — the game's own from this server's maimai Library
+   (the site owner's AstroDX library) when it has the song, else found on YouTube (through the download tool's search
    and its straight-through download — the page never talks to YouTube itself).
      MaiSongs.load() → Promise<{ songs, jackets }> (once)       MaiSongs.descriptors() → Promise<{ n, data }>
      MaiSongs.search(text, n) → [song…]                          MaiSongs.byJacket(k) → [song…]
      MaiSongs.sheet(song, type, diff) → { type, diff, level, internal, intl } | null
      MaiSongs.jacketUrl(song) · MaiSongs.rank(achievement) · MaiSongs.DIFF
-     MaiSongs.sources(song, seconds) → Promise<[{ id, title, channel, dur, kind }]>   (best first)
-     MaiSongs.audio(id, signal) → Promise<Blob>                  (the video's AAC sound) */
+     MaiSongs.library(song, type) → Promise<[{ id, title, channel, kind: 'lib' }]>   (the library's copies, best first)
+     MaiSongs.sources(song, seconds) → Promise<[{ id, title, channel, dur, kind }]>   (YouTube's uploads, best first)
+     MaiSongs.audio(source, signal) → Promise<Blob>              (either one's sound, AAC) */
 const MaiSongs = (() => {
   'use strict';
   const API = '/maimai/api/', DL = '/download/api/';
@@ -113,16 +115,29 @@ const MaiSongs = (() => {
     }
     return out.sort((a, b) => order[a.kind] - order[b.kind] || Math.abs(a.dur - (seconds || a.dur)) - Math.abs(b.dur - (seconds || b.dur))).slice(0, 4);
   }
-  // a YouTube video's sound (AAC, as YouTube keeps it): looked up, then sent straight through by the server
-  async function audio(id, signal) {
-    const p = await post(DL + 'probe', { url: `https://www.youtube.com/watch?v=${id}` });
-    const r = await fetch(`${DL}pipe/${p.probe}?want=audio`, { signal });
+  // the game's own audio in the library (the chart's type picks between a song's two copies) — none when it hasn't
+  // the song (a very new one) or there's no library
+  async function library(song, type) {
+    const r = await fetch(`${API}audio/find?${new URLSearchParams({ t: song.t, a: song.a || '', type: type || '' })}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(d.error || `${r.status}`), { status: r.status });
+    return (d.list || []).map((x) => ({ id: x.id, title: x.title, channel: 'AstroDX 曲庫', kind: 'lib' }));
+  }
+  // a source's sound: the library's (made AAC by this server), or a YouTube video's (AAC, as YouTube keeps it: looked
+  // up, then sent straight through by the server)
+  async function audio(c, signal) {
+    let r;
+    if (c.kind === 'lib') r = await fetch(`${API}audio/${c.id}`, { signal });
+    else {
+      const p = await post(DL + 'probe', { url: `https://www.youtube.com/watch?v=${c.id}` });
+      r = await fetch(`${DL}pipe/${p.probe}?want=audio`, { signal });
+    }
     if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || `${r.status}`); }
     const b = await r.blob();
     if (b.size < 50e3) throw new Error('聲音檔太小');
     return new Blob([b], { type: 'audio/mp4' });
   }
 
-  return { DIFF, ORDER, load, descriptors, search, byJacket, byId, sheet, jacketUrl, rank, sources, audio, fold, get list() { return list; } };
+  return { DIFF, ORDER, load, descriptors, search, byJacket, byId, sheet, jacketUrl, rank, library, sources, audio, fold, get list() { return list; } };
 })();
 self.MaiSongs = MaiSongs;

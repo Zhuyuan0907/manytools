@@ -24,7 +24,9 @@
      ring 0…1; NaN when not looked at) — the plain sign of play whatever the camera does.
    ringIn: how bright the screen is inside that ring (screen.js's innerLuma; NaN without one), ringRefs: the clearest
    ring of every 5 minutes { t, score, dots, e (its ellipse in a w × h picture), w, h } — where the screen is.
-   Features f (see the spec): { duration, times, video: { chg, luma, sat, white, dw, dh, desc, ring, ringIn, ringRefs } | null,
+   ring2: a second ring beside a clear first one that leaves room for it (two players' cabinets side by side; 0…1,
+   NaN when not looked for).
+   Features f (see the spec): { duration, times, video: { chg, luma, sat, white, dw, dh, desc, ring, ringIn, ring2, ringRefs } | null,
    audio: { hz, n, rms, flux, hf, mel } | null, keyTimes, bytes }. mel is quantised as q = 2·(dB + 100) (0.5 dB steps,
    −100..+27.5 dB; a full-scale sine peaks near +19 dB), rms in dB (−100 = silence), flux and hf in dB summed over bands.
    20 minutes of 1080p30 take ~25 s in Chromium here (picture and sound side by side), 50 s in Firefox, 22 s in WebKit. */
@@ -140,7 +142,7 @@ importScripts('/video/lib/mediabunny.min.js');
       const times = video ? video.times : new Float64Array(0);
       const f = { duration, times, video: video ? video.v : null, audio, keyTimes: Float64Array.from(keys), bytes };
       const tr = [times.buffer, f.keyTimes.buffer, bytes.buffer];
-      if (f.video) for (const k of ['chg', 'luma', 'sat', 'white', 'desc', 'ring', 'ringIn']) if (f.video[k]) tr.push(f.video[k].buffer);
+      if (f.video) for (const k of ['chg', 'luma', 'sat', 'white', 'desc', 'ring', 'ringIn', 'ring2']) if (f.video[k]) tr.push(f.video[k].buffer);
       if (audio) for (const k of ['rms', 'flux', 'hf', 'mel']) tr.push(audio[k].buffer);
       self.postMessage({ type: 'done', f }, tr);
     } finally {
@@ -208,6 +210,8 @@ importScripts('/video/lib/mediabunny.min.js');
     // (and how bright the screen is inside the ring; the clearest ring of every 5 minutes, where the screen is in the
     // picture — for a recording whose plays don't show a white ring, its attract demo may)
     const ringIn = new Float32Array(CAP).fill(NaN), ringRefs = [];
+    // (a second screen beside the first: two players)
+    const ring2 = new Float32Array(CAP).fill(NaN);
     let n = 0;
     const mx = areaMap(CW, GW), my = areaMap(CH, GH), tx = areaMap(CW, TW), ty = areaMap(CH, TH);
     const rowY = new Float32Array(GW), rowB = new Float32Array(GW), rowR = new Float32Array(GW);
@@ -234,6 +238,11 @@ importScripts('/video/lib/mediabunny.min.js');
           if (rs.score >= 0.5 && rs.e && (!ref || rs.score + rs.dots / 100 > ref.score + ref.dots / 100)) {
             const r = { blk, t, score: rs.score, dots: rs.dots, e: rs.e, w: big.width, h: big.height };
             if (ref) Object.assign(ref, r); else ringRefs.push(r);
+          }
+          // another beside it, when the first is clear and leaves room for one as big (half its width a side)
+          if (rs.score >= 0.5 && rs.e) {
+            const e = rs.e, hx = Math.hypot(e.a * Math.cos(e.th), e.b * Math.sin(e.th));
+            if (e.cx - hx > 0.3 * big.width || e.cx + hx < 0.7 * big.width) ring2[n] = self.MaiScreen.ringScore(big, { not: e }).score;
           }
         } catch { ring[n] = NaN; }
       }
@@ -338,7 +347,7 @@ importScripts('/video/lib/mediabunny.min.js');
       times: times.slice(0, n),
       v: {
         chg: chg.slice(0, n), luma: luma.slice(0, n), sat: sat.slice(0, n), white: white.slice(0, n),
-        dw: DW, dh: DH, desc: desc.slice(0, n * DN * 3), ring: ring.slice(0, n), ringIn: ringIn.slice(0, n), ringRefs,
+        dw: DW, dh: DH, desc: desc.slice(0, n * DN * 3), ring: ring.slice(0, n), ringIn: ringIn.slice(0, n), ring2: ring2.slice(0, n), ringRefs,
       },
     };
   }
