@@ -166,7 +166,9 @@ importScripts('/video/lib/mediabunny.min.js');
         if (cut != null && has(s.T0) && Math.abs(s.T0 + 1.3 - (cut - 4.1)) > 1.2) trackTs.push(s.T0 + 1.3);
         const R0 = has(s.R0) ? s.R0 : end != null ? end + 2.5 : null, R1 = has(s.R1) ? s.R1 : R0 != null ? R0 + 12 : null;
         const resTs = [];
-        if (R0 != null) for (let t = R0 + 1.6; t <= Math.min(R1 - 0.3, R0 + 7.5) && resTs.length < 6; t += 0.8) resTs.push(t);
+        // (up to 12 s in: some streams hold the play's own end — the live number, the title written large — a while
+        // before the result itself comes)
+        if (R0 != null) for (let t = R0 + 1.6; t <= Math.min(R1 - 0.3, R0 + 12) && resTs.length < 9; t += 1.2) resTs.push(t);
         const midTs = cut != null && end != null && end - cut > 20 ? [(cut + end) / 2, (cut + end) / 2 + 0.9] : [];
         const trackImgs = trackTs.length ? (await frames(track, trackTs, W, H)).filter(Boolean) : [];
         const resImgs = resTs.length ? (await frames(track, resTs, W, H)).filter(Boolean) : [];

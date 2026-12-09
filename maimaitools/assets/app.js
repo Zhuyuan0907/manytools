@@ -392,7 +392,8 @@
       sure = !info.bright && top.r >= 0.68 && (!second || top.r - second.r >= 0.08);
     }
     setSong(s, song, { diff: info.diff, type: info.type, sure });
-    const achOfRead = (a) => ({ ach: a ? a.value : null, achText: a ? a.text : null, achSure: !!(a && a.conf >= 0.05 && a.votes >= Math.min(2, a.of)) });
+    // (sure: a clear margin, and most of the later frames agreeing — a hand over a digit in two of them doesn't make it)
+    const achOfRead = (a) => ({ ach: a ? a.value : null, achText: a ? a.text : null, achSure: !!(a && a.conf >= 0.05 && a.votes >= Math.min(2, a.of) && a.votes >= 0.6 * a.of) });
     Object.assign(s.info, { ...achOfRead(info.ach), crop: info.crop || null, jk: info.jk, screen: info.screen });
     if (info.bright) s.info.achSure = false;
     // (two players: what each screen said, the user's side in the fields above)
@@ -513,7 +514,7 @@
     await tryAll(lib.slice(0, 1));
     if (gone()) return;
     // then YouTube's uploads (a song too new for the library, or its copy not lining up)
-    if (!best || best.al.cover < 0.15) {
+    if (!best || best.al.cover < 0.2) {
       Object.assign(a, { state: 'find', msg: '在 YouTube 找原曲…' }); soon();
       let yt = null;
       try { yt = await MaiSongs.sources(song, playLen(s)); } catch (e) { failed = failed || (e.status === 429 ? '查太多次了，晚點再試' : 'YouTube 沒有回應，晚點再試'); }
@@ -521,7 +522,8 @@
       if (yt) { a.cands = [...lib, ...yt]; if (!yt.length) failed = failed || 'YouTube 上也找不到'; await tryAll(yt.slice(0, 3)); }
       if (gone()) return;
     }
-    if (best && best.al.cover >= 0.15) {
+    // (lined up: the waveforms agreeing, or the onsets over a fifth of the song — another song can reach 0.15 by chance)
+    if (best && (best.al.cover >= 0.2 || (best.al.cover >= 0.15 && best.al.wave > 0))) {
       Object.assign(a, { state: 'ok', src: best.c, blob: best.blob, al: best.al, pk: best.pk, msg: '' });
       // (the song's own sound lining up clearly is the surest sign it's this song: a title guessed from a blurred
       // jacket stops being a guess)
