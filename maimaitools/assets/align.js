@@ -13,7 +13,9 @@
    the song's whole pattern doesn't); the winner refined on a 2 ms onset strength over the agreeing span. Waveforms
    aren't compared: the phone hears the speakers through a room, which smears their phase.
    As a Worker: page → { id, file, start, end, ref } (ref: the song's audio as a Blob/File; file: the recording, its
-   sound decoded from start to end seconds) → { id, type: 'done', result } · { id, type: 'error', message } */
+   sound decoded from start to end seconds) → { id, type: 'done', result, peaks } · { id, type: 'error', message }
+   peaks: both sounds' waveforms for the song card's timeline — { bin (s), t0 (the recording's first bin, its own
+   time), rec, ref (Uint8Array: the loudest |x| of each bin, 255 = loud) } */
 const MaiAlign = (() => {
   'use strict';
   const SR = 16000;
@@ -240,6 +242,14 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       return out;
     } finally { try { input.dispose(); } catch {} }
   }
+  // a waveform to draw: the loudest |x| of every bin (0.5 ms), 255 at the sound's own 99.9th percentile
+  function peaks(x) {
+    const B = Math.round(SR * 0.0005), n = Math.ceil(x.length / B), m = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let v = 0; for (let j = i * B, e = Math.min(x.length, j + B); j < e; j++) { const a = Math.abs(x[j]); if (a > v) v = a; } m[i] = v; }
+    const top = Float32Array.from(m).sort()[Math.floor(n * 0.999)] || 1, out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) out[i] = Math.min(255, Math.round((m[i] / top) * 255));
+    return out;
+  }
   self.onmessage = async (e) => {
     const d = e.data || {};
     try {
@@ -248,8 +258,10 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       const r = MaiAlign.align(rec, ref);
       // (back to the recording's own time)
       const t0 = Math.max(0.03, d.start || 0);
-      if (r) { r.offset += t0; if (r.mid != null) r.mid += t0; if (r.span) r.span = r.span.map((x) => x + t0); r.refDur = ref.length / SR; }
-      self.postMessage({ id: d.id, type: 'done', result: r });
+      if (r) { r.offset += t0; if (r.mid != null) r.mid += t0; if (r.span) r.span = r.span.map((x) => x + t0); }
+      const pk = { bin: 0.0005, t0, rec: peaks(rec), ref: peaks(ref), refDur: ref.length / SR };
+      if (r) r.refDur = pk.refDur;
+      self.postMessage({ id: d.id, type: 'done', result: r, peaks: pk }, [pk.rec.buffer, pk.ref.buffer]);
     } catch (err) {
       self.postMessage({ id: d.id, type: 'error', message: String((err && err.message) || err) });
     }

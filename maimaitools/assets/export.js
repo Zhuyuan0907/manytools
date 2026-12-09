@@ -207,7 +207,7 @@ importScripts('/video/lib/mediabunny.min.js');
     for (let i = i0; i < i1; i += 4) { s += ref.L[i] * ref.L[i] + ref.R[i] * ref.R[i]; n += 2; }
     const refRms = Math.sqrt(s / Math.max(1, n)) || 1e-3;
     const gain = clamp((mix.recRms || 0.1) / refRms, 0.05, 8);
-    return { ...mix, ref, refAt, gain, rate, live: clamp(mix.live == null ? 0.35 : mix.live, 0, 1) };
+    return { ...mix, ref, refAt, gain, rate, live: clamp(mix.live == null ? 0.5 : mix.live, 0, 1) };
   }
   // the clean audio added into a stretch of the recording's sound (planar, rate), its first frame at recording time t0
   // (the clean audio read at its own rate, m.rate: the two needn't be the same)
@@ -423,18 +423,18 @@ importScripts('/video/lib/mediabunny.min.js');
       }
     }
   }
-  // a number from an atlas of glyphs ({ bmp, h, glyphs: { c: [x, w] } }), nh high, at x: its left edge, its right
-  // edge (align 'right') or its middle ('center')
+  // a number from an atlas of glyphs ({ bmp, h, glyphs: { c: [x, w, advance] } }: each cell drawn centred on its
+  // advance), nh high, at x: its left edge, its right edge (align 'right') or its middle ('center')
   function drawNumber(g, atlas, text, x, y, nh, align) {
-    const k = nh / atlas.h, chars = [...(text + '%')];
+    const k = nh / atlas.h, chars = [...(text + '%')], adv = (gl) => (gl[2] || gl[1]) * k;
     let w = 0;
-    for (const c of chars) { const gl = atlas.glyphs[c]; if (gl) w += gl[1] * k; }
+    for (const c of chars) { const gl = atlas.glyphs[c]; if (gl) w += adv(gl); }
     let cx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
     for (const c of chars) {
       const gl = atlas.glyphs[c];
       if (!gl) continue;
-      g.drawImage(atlas.bmp, gl[0], 0, gl[1], atlas.h, cx, y, gl[1] * k, nh);
-      cx += gl[1] * k;
+      g.drawImage(atlas.bmp, gl[0], 0, gl[1], atlas.h, cx + (adv(gl) - gl[1] * k) / 2, y, gl[1] * k, nh);
+      cx += adv(gl);
     }
   }
   async function render(job, sink, halted, onP) {
@@ -643,7 +643,7 @@ importScripts('/video/lib/mediabunny.min.js');
     // (the old shape: one recording, a clip a job)
     const jobs = d.file ? d.jobs.map((j) => ({ id: j.id, name: j.name, handle: j.handle, opts: d.opts || {}, items: [{ kind: 'clip', file: d.file, start: j.start, end: j.end }] })) : d.jobs;
     for (const job of jobs) {
-      job.opts = { fade: 0.5, maxShort: 1080, keepHdr: false, live: 0.35, ...(job.opts || {}) };
+      job.opts = { fade: 0.5, maxShort: 1080, keepHdr: false, live: 0.5, ...(job.opts || {}) };
       job.opts.fade = Math.max(0, +job.opts.fade || 0);
       job.opts.maxShort = Math.max(0, +job.opts.maxShort || 0);
       if (halted()) { post({ type: 'error', id: job.id, message: '已取消', canceled: true }); continue; }

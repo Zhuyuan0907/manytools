@@ -22,7 +22,9 @@
    FFT of the middle 32 ms of every 40 ms (frame m covers [m/25, (m+1)/25) s), 24 triangular mel bands 80–7600 Hz.
    And on each sample drawn about 640 px across, whether the play screen's ring is in it (MaiScreen.ringScore, screen.js:
      ring 0…1; NaN when not looked at) — the plain sign of play whatever the camera does.
-   Features f (see the spec): { duration, times, video: { chg, luma, sat, white, dw, dh, desc, ring } | null,
+   ringIn: how bright the screen is inside that ring (screen.js's innerLuma; NaN without one), ringRefs: the clearest
+   ring of every 5 minutes { t, score, dots, e (its ellipse in a w × h picture), w, h } — where the screen is.
+   Features f (see the spec): { duration, times, video: { chg, luma, sat, white, dw, dh, desc, ring, ringIn, ringRefs } | null,
    audio: { hz, n, rms, flux, hf, mel } | null, keyTimes, bytes }. mel is quantised as q = 2·(dB + 100) (0.5 dB steps,
    −100..+27.5 dB; a full-scale sine peaks near +19 dB), rms in dB (−100 = silence), flux and hf in dB summed over bands.
    20 minutes of 1080p30 take ~25 s in Chromium here (picture and sound side by side), 50 s in Firefox, 22 s in WebKit. */
@@ -138,7 +140,7 @@ importScripts('/video/lib/mediabunny.min.js');
       const times = video ? video.times : new Float64Array(0);
       const f = { duration, times, video: video ? video.v : null, audio, keyTimes: Float64Array.from(keys), bytes };
       const tr = [times.buffer, f.keyTimes.buffer, bytes.buffer];
-      if (f.video) for (const k of ['chg', 'luma', 'sat', 'white', 'desc', 'ring']) tr.push(f.video[k].buffer);
+      if (f.video) for (const k of ['chg', 'luma', 'sat', 'white', 'desc', 'ring', 'ringIn']) if (f.video[k]) tr.push(f.video[k].buffer);
       if (audio) for (const k of ['rms', 'flux', 'hf', 'mel']) tr.push(audio[k].buffer);
       self.postMessage({ type: 'done', f }, tr);
     } finally {
@@ -203,6 +205,9 @@ importScripts('/video/lib/mediabunny.min.js');
     // what's kept per sample (at most one per planned time; a change of plan may add a few)
     const times = new Float64Array(CAP), chg = new Float32Array(CAP), luma = new Float32Array(CAP);
     const sat = new Float32Array(CAP), white = new Float32Array(CAP), desc = new Int8Array(CAP * DN * 3), ring = new Float32Array(CAP).fill(NaN);
+    // (and how bright the screen is inside the ring; the clearest ring of every 5 minutes, where the screen is in the
+    // picture — for a recording whose plays don't show a white ring, its attract demo may)
+    const ringIn = new Float32Array(CAP).fill(NaN), ringRefs = [];
     let n = 0;
     const mx = areaMap(CW, GW), my = areaMap(CH, GH), tx = areaMap(CW, TW), ty = areaMap(CH, TH);
     const rowY = new Float32Array(GW), rowB = new Float32Array(GW), rowR = new Float32Array(GW);
@@ -221,7 +226,17 @@ importScripts('/video/lib/mediabunny.min.js');
     // one sample's pixels (RGBA, CW×CH) at time t, in time order; big: the same frame about 640 px across, for the ring
     function take(px, t, big) {
       if ((n && t <= times[n - 1] + 1e-6) || n >= CAP) return; // the same frame again
-      if (big && self.MaiScreen) { try { ring[n] = self.MaiScreen.ringScore(big).score; } catch { ring[n] = NaN; } }
+      if (big && self.MaiScreen) {
+        try {
+          const rs = self.MaiScreen.ringScore(big), blk = Math.floor(t / 300);
+          ring[n] = rs.score; ringIn[n] = rs.inner != null ? rs.inner : NaN;
+          const ref = ringRefs.find((x) => x.blk === blk);
+          if (rs.score >= 0.5 && rs.e && (!ref || rs.score + rs.dots / 100 > ref.score + ref.dots / 100)) {
+            const r = { blk, t, score: rs.score, dots: rs.dots, e: rs.e, w: big.width, h: big.height };
+            if (ref) Object.assign(ref, r); else ringRefs.push(r);
+          }
+        } catch { ring[n] = NaN; }
+      }
       gY.fill(0); gB.fill(0); gR.fill(0); tAcc.fill(0);
       let sy = 0, ss = 0, sw = 0;
       for (let y = 0; y < CH; y++) {
@@ -323,7 +338,7 @@ importScripts('/video/lib/mediabunny.min.js');
       times: times.slice(0, n),
       v: {
         chg: chg.slice(0, n), luma: luma.slice(0, n), sat: sat.slice(0, n), white: white.slice(0, n),
-        dw: DW, dh: DH, desc: desc.slice(0, n * DN * 3), ring: ring.slice(0, n),
+        dw: DW, dh: DH, desc: desc.slice(0, n * DN * 3), ring: ring.slice(0, n), ringIn: ringIn.slice(0, n), ringRefs,
       },
     };
   }

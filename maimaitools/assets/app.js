@@ -98,8 +98,9 @@
   // song.info: what its screens said — { sid (the song in the list), diff, type, level, ach, achText, crop, jk, sure,
   //      screen, hand (fixed by hand) }; song.audio: its clean audio — { state ('find' | 'fetch' | 'align' | 'ok' |
   //      'none' | 'error'), msg, cands, src, blob, al (align.js's), nudge (s, by hand), mine (a file of the user's) }
-  // out: how step 3 exports (kept in this browser) — mode 'each' | 'one', the song card, the clean audio and how loud
-  //      the recording stays under it, a film's title and whether it counts the total
+  // out: how step 3 exports (kept in this browser) — mode 'each' | 'one' (a film) | 'kop' (a film with the total of
+  //      each song's best), the song card, the clean audio and how loud the recording stays under it (liveHand: the
+  //      slider was moved), a film's title, KOP's best plays only or every one
   const S = { step: 1, recs: [], songs: [], cur: null, sel: null, running: false, hasRun: false, stop: false, auto: true, rule: loadRule(), hdr: loadHdr(), out: loadOut(), queue: [], t0: 0, dir: null };
   let nextId = 1;
   const songsOf = (rec) => S.songs.filter((s) => s.rec === rec).sort((a, b) => a.start - b.start);
@@ -115,9 +116,17 @@
   function saveRule() { try { localStorage.setItem('zt-maimai-rule', JSON.stringify(S.rule)); } catch {} }
   // an HDR recording faded: 'keep' (only the sound fades, the picture copied) or 'sdr' (the picture too, made SDR)
   function loadHdr() { try { return localStorage.getItem('zt-maimai-hdr') === 'keep' ? 'keep' : 'sdr'; } catch { return 'sdr'; } }
+  // (the recording's level under the clean audio: half, unless the slider was moved — what v2 kept, 35%, was only its
+  // old default; v2's film with its total is now KOP's)
   function loadOut() {
-    const d = { mode: 'each', badge: true, clean: true, live: 0.35, title: '', total: true };
-    try { const o = JSON.parse(localStorage.getItem('zt-maimai-out') || 'null'); if (o && typeof o === 'object') return { ...d, ...o, live: clamp(+o.live || d.live, 0, 1) }; } catch {}
+    const d = { mode: 'each', badge: true, clean: true, live: 0.5, liveHand: false, title: '', best: true, v: 3 };
+    try {
+      const o = JSON.parse(localStorage.getItem('zt-maimai-out') || 'null');
+      if (o && typeof o === 'object') {
+        const mode = o.v !== 3 && o.mode === 'one' && o.total !== false ? 'kop' : ['each', 'one', 'kop'].includes(o.mode) ? o.mode : d.mode;
+        return { ...d, ...o, v: 3, mode, live: o.liveHand ? clamp(+o.live || 0, 0, 1) : d.live };
+      }
+    } catch {}
     return d;
   }
   function saveOut() { try { localStorage.setItem('zt-maimai-out', JSON.stringify(S.out)); } catch {} }
@@ -170,7 +179,8 @@
   drop.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); addFiles(e.dataTransfer.files); });
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => { e.preventDefault(); if (!S.running && e.dataTransfer && e.dataTransfer.files.length) { addFiles(e.dataTransfer.files); if (S.step !== 1) goto(1); } });
-  $('#next1').addEventListener('click', () => goto(2));
+  // (a link typed in: the button fetches it; else it goes on to step 2)
+  $('#next1').addEventListener('click', () => { if (ytForm && !ytForm.hidden && ytUrl.value.trim()) addLink(ytUrl.value); else goto(2); });
 
   function addFiles(list) {
     if (S.running || !MB || !MD) return;
@@ -184,12 +194,14 @@
     if (added) { S.auto = S.auto && !S.recs.some((r) => r.status === 'ready'); pump(); render(); }
   }
   // a YouTube link: looked up, then fetched by this site's server and passed straight into this browser's private
-  // files (fetch.js), then read like a dropped recording. The server keeps nothing.
+  // files (fetch.js), then read like a dropped recording. The server keeps nothing. Typed or pasted, it goes with the
+  // step's own button (or Enter).
   const ytForm = $('#ytForm'), ytUrl = $('#ytUrl');
   if (ytForm) {
     ytForm.hidden = !onServer;
     ytForm.addEventListener('submit', (e) => { e.preventDefault(); addLink(ytUrl.value); });
     ytUrl.addEventListener('keydown', (e) => e.stopPropagation());
+    ytUrl.addEventListener('input', () => renderStep1());
   }
   async function addLink(raw) {
     const url = String(raw || '').trim();
@@ -197,6 +209,7 @@
     if (!/(^|\.|\/\/)(youtube\.com|youtu\.be)\//i.test(url) && !/^(www\.)?youtu/i.test(url)) { toast('請貼 YouTube 的網址（影片或直播存檔）'); return; }
     if (S.recs.some((r) => r.link === url && r.status !== 'error')) { toast('這個網址已經加入了'); return; }
     ytUrl.value = '';
+    ytUrl.blur();
     const rec = { id: nextId++, file: null, name: 'YouTube 影片', status: 'fetch', p: 0, info: null, f: null, det: null, err: '', th: null, url: null, worker: null, t0: 0, link: url, got: 0, size: 0 };
     S.recs.push(rec);
     S.auto = S.auto && !S.recs.some((r) => r.status === 'ready');
@@ -358,7 +371,8 @@
     };
     w.onerror = (e) => { e.preventDefault(); finish('error'); };
     w.postMessage({ file: rec.file, screen: new URL(WORKER('wScreen', 'assets/screen.js'), document.baseURI).href, db: { n: db.n, data: db.data.slice(0) },
-      songs: songs.map((s) => ({ id: s.id, cut: s.play.cut, end: s.play.end, T0: s.ev.T0, R0: s.ev.R0, R1: s.ev.R1 })) });
+      songs: songs.map((s) => ({ id: s.id, cut: s.play.cut, end: s.play.end, T0: s.ev.T0, R0: s.ev.R0, R1: s.ev.R1 })),
+      refs: rec.f && rec.f.video && rec.f.video.ringRefs ? rec.f.video.ringRefs.map((r) => ({ t: r.t })) : [] });
   }
   // what the screens said, into the song: the jacket's song (with this chart, when it has several), its level; a song
   // fixed by hand stays as it is
@@ -427,7 +441,21 @@
   // (where it lines up has to make sense: a song's sound starts with its play — from 40 s before, an upload's own
   // intro, to 12 s after; a noisy recording can line up by chance a minute off. The user's own file may be the whole
   // song, so any time before)
-  const fits = (s, al, early = 40) => !(s.play && s.play.cut != null) || (al.offset >= s.play.cut - early && al.offset <= s.play.cut + 12);
+  const fits = (s, al, early = 40) => {
+    if (!(s.play && s.play.cut != null) || (al.offset >= s.play.cut - early && al.offset <= s.play.cut + 12)) return true;
+    // (quick retries before it — freedom mode: the song plays out in the last attempt, ending with the play)
+    return s.flags.includes('retry') && s.play.end != null && al.cover >= 0.3 && al.refDur > 30 && al.offset > s.play.cut && Math.abs(al.offset + al.refDur - s.play.end) <= 20;
+  };
+  // a play with quick retries before its last attempt, the clean audio lined up with that one: the clip starts there
+  // (dragged back by hand if wanted)
+  function trimRetry(s) {
+    const a = s.audio;
+    if (!s.flags.includes('retry') || s.lock.s || s.trimmed || !a || a.state !== 'ok' || !a.al || !s.play || s.play.cut == null) return;
+    const at = a.al.offset + (a.nudge || 0) - 6;
+    if (at <= s.start + 20 || at >= s.end - 30) return;
+    s.trimmed = { start: s.start, cut: s.play.cut };
+    s.start = at; s.play = { ...s.play, cut: at + 3 };
+  }
   async function findAudio(s) {
     const song = songOf(s), a = s.audio;
     let cands = [];
@@ -436,30 +464,35 @@
     a.cands = cands;
     if (!cands.length) { Object.assign(a, { state: 'none', msg: 'YouTube 上找不到這首' }); return; }
     let best = null;
+    let keep = null;
     for (const c of cands.slice(0, 3)) {
       if (s.audio !== a || !S.songs.includes(s)) return;
       const r = await tryAudio(s, a, c);
-      if (r && !fits(s, r.al)) continue;
-      if (r && r.al.cover >= 0.3) { best = r; break; }
-      if (r && (!best || r.al.cover > best.al.cover)) best = r;
+      if (!r) continue;
+      if (!keep) keep = r;
+      if (!r.al || !fits(s, r.al)) continue;
+      if (r.al.cover >= 0.3) { best = r; break; }
+      if (!best || r.al.cover > best.al.cover) best = r;
     }
     if (s.audio !== a) return;
-    if (!best || best.al.cover < 0.15) { Object.assign(a, { state: 'none', msg: '找到的原曲和這段對不上' }); return; }
-    Object.assign(a, { state: 'ok', src: best.c, blob: best.blob, al: best.al, msg: '' });
+    // (not lined up — a recording too noisy: the first one found stays, to be placed by hand)
+    if (!best || best.al.cover < 0.15) { Object.assign(a, { state: 'none', msg: '自動對不上，可以手動對齊', src: keep && keep.c, blob: keep && keep.blob, al: keep && keep.al, pk: keep && keep.pk }); return; }
+    Object.assign(a, { state: 'ok', src: best.c, blob: best.blob, al: best.al, pk: best.pk, msg: '' });
+    trimRetry(s);
   }
-  // one candidate: its sound fetched, lined up → { c, blob, al } | null
+  // one candidate: its sound fetched, lined up → { c, blob, al (null: not found), pk (both waveforms) } | null
   async function tryAudio(s, a, c) {
     Object.assign(a, { state: 'fetch', msg: `下載原曲：${c.title}` }); soon();
     let blob;
     try { blob = await MaiSongs.audio(c.id); } catch { return null; }
     Object.assign(a, { state: 'align', msg: '對齊時間軸中…' }); soon();
-    const al = await alignSong(s, blob).catch(() => null);
-    return al && al.span ? { c, blob, al } : null;
+    const got = await alignSong(s, blob).catch(() => null);
+    return got ? { c, blob, al: got.al && got.al.span ? got.al : null, pk: got.pk } : null;
   }
   function alignSong(s, blob) {
     if (!alignW) {
       alignW = new Worker(WORKER('wAlign', 'assets/align.js'));
-      alignW.onmessage = (e) => { const d = e.data || {}, j = alignJobs.get(d.id); if (!j) return; alignJobs.delete(d.id); if (d.type === 'done') j.ok(d.result); else j.no(new Error(d.message)); };
+      alignW.onmessage = (e) => { const d = e.data || {}, j = alignJobs.get(d.id); if (!j) return; alignJobs.delete(d.id); if (d.type === 'done') j.ok({ al: d.result, pk: d.peaks }); else j.no(new Error(d.message)); };
       alignW.onerror = (e) => { e.preventDefault(); for (const j of alignJobs.values()) j.no(new Error('align')); alignJobs.clear(); alignW = null; };
     }
     const id = ++alignN;
@@ -475,17 +508,36 @@
     const r = await tryAudio(s, a, c);
     if (s.audio !== a) return;
     if (!r) Object.assign(a, { state: 'error', msg: '這個沒辦法用，換一個試試' });
-    else { const good = r.al.cover >= 0.15 && fits(s, r.al, 600); Object.assign(a, { state: good ? 'ok' : 'none', src: c, blob: r.blob, al: r.al, msg: good ? '' : '這個和這段對不上' }); }
+    else { const good = !!r.al && r.al.cover >= 0.15 && fits(s, r.al, 600); Object.assign(a, { state: good ? 'ok' : 'none', src: c, blob: r.blob, al: r.al, pk: r.pk, msg: good ? '' : '自動對不上，可以手動對齊' }); }
     soon();
   }
   async function useFile(s, file) {
     const a = { state: 'align', msg: '對齊時間軸中…', nudge: 0, cands: s.audio ? s.audio.cands : [], mine: true };
     s.audio = a; soon();
-    const al = await alignSong(s, file).catch(() => null);
+    const got = await alignSong(s, file).catch(() => null), al = got && got.al && got.al.span ? got.al : null;
     if (s.audio !== a) return;
-    if (!al || !al.span || al.cover < 0.15 || !fits(s, al, 600)) Object.assign(a, { state: 'none', msg: '這個檔案和這段對不上' });
-    else Object.assign(a, { state: 'ok', src: { title: file.name, channel: '你的檔案' }, blob: file, al, msg: '' });
+    const src = { title: file.name, channel: '你的檔案' };
+    if (!got) Object.assign(a, { state: 'error', msg: '讀不了這個檔案' });
+    else if (!al || al.cover < 0.15 || !fits(s, al, 600)) Object.assign(a, { state: 'none', msg: '自動對不上，可以手動對齊', src, blob: file, al, pk: got.pk });
+    else Object.assign(a, { state: 'ok', src, blob: file, al, pk: got.pk, msg: '' });
     soon();
+  }
+  // placed by hand (a recording too noisy to line up): where the alignment put it when that's near the play at all,
+  // else its first sound a second after the play starts — then moved on the card's timeline
+  function placeByHand(s) {
+    const a = s.audio;
+    if (!a || !a.blob || !a.pk) return;
+    let off;
+    if (a.al && fits(s, a.al, 60)) off = a.al.offset;
+    else {
+      const ref = a.pk.ref;
+      let i = 0;
+      while (i < ref.length && ref[i] < 64) i++;
+      off = (s.play && s.play.cut != null ? s.play.cut + 1 : s.start + 10) - i * a.pk.bin;
+    }
+    a.al = { ...(a.al || {}), offset: off, drift: 0, mid: 0, refDur: a.pk.refDur, cover: a.al ? a.al.cover : 0, span: [s.start, s.end], manual: true };
+    Object.assign(a, { state: 'ok', nudge: 0, msg: '' });
+    TL.view = null;
   }
   // where the clean audio plays in the recording: from where both have it to where either stops, inside the play
   function cleanSpan(s) {
@@ -571,8 +623,10 @@
         el('button', { type: 'button', class: 'icon-btn', 'aria-label': `移除 ${rec.name}`, title: '移除', text: '×', onclick: () => removeRec(rec) }));
     }));
     const busy = S.recs.filter((r) => r.status === 'run' || r.status === 'wait' || r.status === 'fetch').length, songs = S.recs.reduce((a, r) => a + (r.status === 'ready' ? songsOf(r).length : 0), 0);
-    $('#note1').textContent = !n ? '還沒有加入影片。' : busy ? `分析中…（${n} 支）` : `${n} 支・找到 ${songs} 首歌`;
-    $('#next1').disabled = !allowed(2);
+    const link = !!(ytForm && !ytForm.hidden && ytUrl.value.trim()) && !S.running;
+    $('#note1').textContent = !n ? (link ? '按右邊的按鈕開始下載' : '還沒有加入影片。') : link ? '按右邊的按鈕下載這個網址' : busy ? `分析中…（${n} 支）` : `${n} 支・找到 ${songs} 首歌`;
+    $('#next1').disabled = !link && !allowed(2);
+    setText($('#next1'), link ? '下一步：下載並分析 →' : busy && !allowed(2) ? '分析中…' : '下一步：檢查每首歌 →');
   }
   // cheap update while analysing: the number and the bar
   function tick1(rec) {
@@ -642,7 +696,7 @@
     drawAll();
     renderPreviewBtn();
     // (the open card follows what's read or found — not while something in it is being typed)
-    if (cardFor && !card.hidden && !(card.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName))) renderCard();
+    if (cardFor && !card.hidden && !TL.drag && !(card.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName))) renderCard();
   }
   // the song's jacket when it's known, else its track start screen
   function songPic(s) {
@@ -652,29 +706,31 @@
     drawThumb(cv, s.rec, listThumb(s));
     return cv;
   }
-  // what was read: the difficulty and level, the achievement, whether the clean audio is there
+  // what was read: the difficulty and level, the achievement (a line of their own: never cut)
   function songFacts(s) {
     const i = s.info, out = [], d = i && i.diff && window.MaiSongs ? MaiSongs.DIFF[i.diff] : null;
     if (d) out.push(el('b', { class: `diff d-${i.diff}`, text: `${d.short}${i.level ? ` ${i.level}` : ''}` }));
     if (i && i.ach != null) out.push(el('span', { class: `ach${i.achSure || i.hand ? '' : ' unsure'}`, text: `${i.ach.toFixed(4)}%` }));
-    const a = s.audio;
-    if (a) {
-      const busy = a.state === 'find' || a.state === 'fetch' || a.state === 'align';
-      out.push(el('span', { class: `au au-${busy ? 'busy' : a.state}`, title: a.state === 'ok' ? `原曲：${a.src ? a.src.title : ''}` : a.msg || '', text: a.state === 'ok' ? '♪原曲' : busy ? '♪…' : '♪無' }));
-    }
     return out;
+  }
+  // whether the clean audio is there
+  function songAudio(s) {
+    const a = s.audio;
+    if (!a) return null;
+    const busy = a.state === 'find' || a.state === 'fetch' || a.state === 'align';
+    return el('span', { class: `au au-${busy ? 'busy' : a.state}`, title: a.state === 'ok' ? `原曲：${a.src ? a.src.title : ''}` : a.msg || '', text: a.state === 'ok' ? '♪原曲' : busy ? '♪…' : '♪無' });
   }
   // the pencil that opens a song's card
   function editBtn(s) {
-    const b = el('button', { type: 'button', class: 'icon-btn edit', 'aria-label': `第 ${numberOf(s)} 首的歌曲資訊`, title: '歌曲、難度、達成率、原曲', onclick: () => openCard(s) });
-    b.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
+    const b = el('button', { type: 'button', class: 'icon-btn card-btn', 'aria-label': `第 ${numberOf(s)} 首的歌曲資訊`, title: '歌曲、難度、達成率、原曲、對時', onclick: () => openCard(s) });
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
     return b;
   }
   function songRow(s) {
     const cv = songPic(s);
     const unsureSong = s.info && s.info.sid != null && !s.info.sure && !s.info.hand;
     const flag = !s.sure ? '可能是一首歌？' : s.flags.includes('cut-start') ? '開頭被切到' : s.flags.includes('cut-end') ? '結尾被切到'
-      : s.flags.includes('short') ? '可能中途跳過' : s.flags.includes('long') ? '長曲？還是兩首'
+      : s.flags.includes('short') ? '可能中途跳過' : s.trimmed ? '中途重來過：從最後一次開始（開頭可以拖回去）' : s.flags.includes('retry') ? '中途重來過？可以把開頭拖到最後一次' : s.flags.includes('long') ? '長曲？還是兩首'
         : unsureSong ? '歌名不太確定，點 ✎ 確認' : s.info && s.info.ach != null && !s.info.achSure && !s.info.hand ? '達成率不太確定，點 ✎ 確認' : '';
     const name = el('input', { class: 'song-name', type: 'text', value: s.name, placeholder: `第 ${numberOf(s)} 首`, 'aria-label': `第 ${numberOf(s)} 首的名稱（檔名用）`, maxlength: '80', spellcheck: 'false' });
     name.addEventListener('input', () => { s.name = name.value; if (s.info) s.info.autoName = false; });
@@ -691,10 +747,12 @@
     return el('li', { class: `song${s.id === S.sel ? ' sel' : ''}${s.on ? '' : ' off'}`, 'data-id': s.id, onclick: (e) => { if (!e.target.closest('input, button')) pickSong(s); } },
       box, cv,
       el('span', { class: 'song-text' }, name,
-        el('span', { class: 'song-sub' }, ...facts, el('span', { class: 'song-time' }, el('b', { text: fmtDur(s.end - s.start) }), `・${fmtDur(s.start)}`)),
+        facts.length ? el('span', { class: 'song-sub' }, ...facts) : null,
+        el('span', { class: 'song-meta' }, songAudio(s), el('span', { class: 'song-time' }, el('b', { text: fmtDur(s.end - s.start) }), `・${fmtDur(s.start)}`)),
         flag ? el('span', { class: 'song-flag', text: flag }) : null),
-      window.MaiSongs && onServer ? editBtn(s) : null,
-      el('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除第 ${numberOf(s)} 首`, title: '刪除', text: '×', onclick: () => removeSong(s) }));
+      el('span', { class: 'song-btns' },
+        window.MaiSongs && onServer ? editBtn(s) : null,
+        el('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除第 ${numberOf(s)} 首`, title: '刪除', text: '×', onclick: () => removeSong(s) })));
   }
 
   // ---------- a song's card: which song, difficulty, achievement, its clean audio and timing ----------
@@ -708,7 +766,7 @@
     const q = $('.sc-search', card);
     if (q && !(s.info && s.info.sid != null)) q.focus({ preventScroll: true });
   }
-  function closeCard() { card.hidden = true; cardFor = null; stopPreview(); }
+  function closeCard() { card.hidden = true; cardFor = null; stopPreview(); tlPanel.hidden = true; card.style.maxHeight = ''; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !card.hidden && !e.isComposing) { e.preventDefault(); closeCard(); } });
   function renderCard(fresh) {
     const s = cardFor;
@@ -772,22 +830,188 @@
     });
     const off = a && a.state === 'ok' ? (a.nudge || 0) : 0;
     const nudge = (d) => { if (!s.audio || s.audio.state !== 'ok') return; s.audio.nudge = Math.round(((s.audio.nudge || 0) + d) * 1000) / 1000; renderCard(); if (S.preview && !vid.paused) previewSync(); };
+    const ok = !!(a && a.state === 'ok');
+    // (not lined up by itself: placed by hand, then moved on the timeline)
+    const byHand = a && a.state === 'none' && a.blob && a.pk ? el('button', { type: 'button', class: 'btn small primary', text: '手動對齊', onclick: () => { placeByHand(s); renderCard(); soon(); } }) : null;
     card.replaceChildren(
       el('div', { class: 'sc-head' }, el('b', { text: `第 ${numberOf(s)} 首` }), el('button', { type: 'button', class: 'icon-btn', 'aria-label': '關閉', text: '×', onclick: closeCard })),
       el('div', { class: 'sc-body' },
         el('div', { class: 'sc-row sc-song' }, now, el('div', { class: 'sc-find' }, q, results)),
         el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '難度' }), diffs, typeSeg),
         el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '達成率' }), ach, el('span', { class: 'sc-unit', text: '%' }), crop),
-        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '原曲' }), src, others),
+        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '原曲' }), src, byHand, others),
         el('div', { class: 'sc-row sc-linkrow' }, el('span', { class: 'sc-label' }),
           el('button', { type: 'button', class: 'btn small ghost', text: '用我的檔案…', onclick: () => pickFile.click(), disabled: !song && !s.audio }), pickFile, link),
-        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '對時' }),
-          ...[-0.05, -0.01].map((d) => el('button', { type: 'button', class: 'btn small', text: `−${-d * 1000}`, 'aria-label': `提早 ${-d * 1000} 毫秒`, disabled: !(a && a.state === 'ok'), onclick: () => nudge(d) })),
-          el('b', { class: 'sc-off', text: `${off >= 0 ? '+' : '−'}${Math.abs(off * 1000).toFixed(0)} ms` }),
-          ...[0.01, 0.05].map((d) => el('button', { type: 'button', class: 'btn small', text: `+${d * 1000}`, 'aria-label': `延後 ${d * 1000} 毫秒`, disabled: !(a && a.state === 'ok'), onclick: () => nudge(d) })),
-          el('button', { type: 'button', class: 'btn small primary', text: '▶ 試聽', disabled: !(a && a.state === 'ok'), onclick: () => tryListen(s) }))));
+        ok && !a.pk ? el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '對時' }), ...syncCtl(s, nudge, off)) : null,
+        ok && a.pk ? el('p', { class: 'sc-note', text: '對時在下面的時間軸' }) : null));
     results.hidden = true;
     if (typed) fill();
+    // the timing: on the timeline under the monitor (where the two ends' strips are) while the card is open
+    if (ok && a.pk) {
+      tlPanel.replaceChildren(el('div', { class: 'tlp-head' }, el('b', { class: 'tlp-title', text: `第 ${numberOf(s)} 首・對時` }), ...syncCtl(s, nudge, off), el('span', { class: 'tlp-gap' }), ...tlTools()), timelineFor(s));
+      tlPanel.hidden = false;
+      placeTl();
+      drawTimeline();
+    } else { tlPanel.hidden = true; card.style.maxHeight = ''; }
+  }
+  // the timeline lies over the two strips and the whole recording, exactly (taking nothing from the layout)
+  function placeTl() {
+    if (tlPanel.hidden) { card.style.maxHeight = ''; return; }
+    const body = tlPanel.parentElement.getBoundingClientRect(), e = $('#edges').getBoundingClientRect(), o = $('#ov').getBoundingClientRect();
+    Object.assign(tlPanel.style, { left: `${e.left - body.left}px`, top: `${e.top - body.top}px`, width: `${e.width}px`, height: `${Math.max(90, o.bottom - e.top)}px` });
+    // (the card above it, scrolling inside when it's taller than what's left)
+    card.style.maxHeight = `${Math.max(160, e.top - body.top - 18)}px`;
+  }
+  // −50 −10 +12 ms +10 +50 ▶ 試聽
+  const syncCtl = (s, nudge, off) => [
+    ...[-0.05, -0.01].map((d) => el('button', { type: 'button', class: 'btn small', text: `−${-d * 1000}`, 'aria-label': `提早 ${-d * 1000} 毫秒`, onclick: () => nudge(d) })),
+    el('b', { class: 'sc-off', text: fmtMs(off), title: '原曲比自動對準的位置晚多少（負的是早）' }),
+    ...[0.01, 0.05].map((d) => el('button', { type: 'button', class: 'btn small', text: `+${d * 1000}`, 'aria-label': `延後 ${d * 1000} 毫秒`, onclick: () => nudge(d) })),
+    el('button', { type: 'button', class: 'btn small primary', text: '▶ 試聽', onclick: () => tryListen(s) })];
+  const tlPanel = $('#tlPanel');
+  const fmtMs = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 1000).toFixed(0)} ms`;
+
+  // ---------- the clean audio's timing by eye: both waveforms, the clean one dragged into place ----------
+  // (Bluetooth headphones play late, and by different amounts: listening can't tell 30 ms, the waveforms can.) Two
+  // lanes on the recording's time: its own sound, and the clean audio where it now plays. Drag the clean lane (or
+  // ← → when the timeline has focus: 1 ms, Shift 10 ms) to move it; drag the recording's lane to look along it; the
+  // wheel (a pinch) zooms, a sideways swipe moves along. View: { c: the time in the middle, span: seconds across }.
+  const TL = { el: null, cv: null, s: null, view: null, drag: null, hover: null };
+  // the zoom and where to look (the panel's head)
+  function tlTools() {
+    const btn = (text, label, run) => el('button', { type: 'button', class: 'btn small ghost', text, title: label, 'aria-label': label, onclick: run });
+    return [el('span', { class: 'tl-hint', text: '拖曳「原曲」對齊「錄影」的波形・滾輪縮放' }),
+      btn('－', '縮小', () => tlZoom(2)), btn('＋', '放大', () => tlZoom(0.5)),
+      btn('第一個音', '看原曲的第一個音', () => { TL.view.c = firstSound(TL.s); drawTimeline(); }),
+      btn('播放位置', '看螢幕目前播到的地方', () => { TL.view.c = nowT(); drawTimeline(); })];
+  }
+  function timelineFor(s) {
+    if (!TL.el) {
+      const cv = el('canvas', { class: 'tl-cv', tabindex: '0', 'aria-label': '對時的時間軸：拖曳「原曲」那一條對齊上面的波形，左右鍵微調 1 毫秒（Shift 10 毫秒）' });
+      TL.cv = TL.el = cv;
+      cv.addEventListener('pointerdown', tlDown);
+      cv.addEventListener('pointermove', tlMove);
+      cv.addEventListener('pointerup', tlUp);
+      cv.addEventListener('pointercancel', tlUp);
+      cv.addEventListener('pointerleave', () => { TL.hover = null; if (!TL.drag) drawTimeline(); });
+      cv.addEventListener('wheel', tlWheel, { passive: false });
+      cv.addEventListener('keydown', tlKey);
+    }
+    if (TL.s !== s || !TL.view) TL.view = { c: firstSound(s), span: 3 };
+    TL.s = s;
+    return TL.el;
+  }
+  // the recording's time of the clean audio's first sound (where its waveform first gets loud)
+  function firstSound(s) {
+    const a = s.audio, ref = a.pk.ref;
+    let i = 0;
+    while (i < ref.length && ref[i] < 64) i++;
+    return a.al.offset + (a.nudge || 0) + i * a.pk.bin;
+  }
+  function tlZoom(k, at) {
+    const v = TL.view, x = at == null ? v.c : at;
+    const span = clamp(v.span * k, 0.08, 40);
+    v.c = x + (v.c - x) * (span / v.span); v.span = span;
+    drawTimeline();
+  }
+  const tlLanes = (h) => { const rh = 18, lh = (h - rh - 6) / 2; return { rec: [0, lh], ref: [lh + 6, lh], ruler: h - rh }; };
+  function tlAt(e) { const r = TL.cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height }; }
+  function tlDown(e) {
+    const s = TL.s, a = s && s.audio;
+    if (!a || a.state !== 'ok') return;
+    const p = tlAt(e), L = tlLanes(p.h), onRef = p.y >= L.ref[0] && p.y < L.ref[0] + L.ref[1];
+    TL.drag = { mode: onRef ? 'shift' : 'pan', x0: p.x, nudge0: a.nudge || 0, c0: TL.view.c, moved: false };
+    TL.cv.setPointerCapture(e.pointerId);
+    TL.cv.classList.toggle('shifting', onRef);
+    e.preventDefault();
+    TL.cv.focus({ preventScroll: true });
+  }
+  function tlMove(e) {
+    const p = tlAt(e), d = TL.drag, s = TL.s, L = tlLanes(p.h);
+    TL.hover = p.x;
+    if (!d) TL.cv.style.cursor = p.y >= L.ref[0] && p.y < L.ref[0] + L.ref[1] ? 'ew-resize' : 'grab';
+    if (!d || !s || !s.audio) { drawTimeline(); return; }
+    const dt = ((p.x - d.x0) / p.w) * TL.view.span;
+    if (Math.abs(p.x - d.x0) > 2) d.moved = true;
+    if (d.mode === 'shift') { s.audio.nudge = Math.round((d.nudge0 + dt) * 2000) / 2000; tlShowOff(); }
+    else TL.view.c = d.c0 - dt;
+    drawTimeline();
+  }
+  function tlUp() {
+    const d = TL.drag;
+    TL.drag = null;
+    if (TL.cv) TL.cv.classList.remove('shifting');
+    if (d && d.mode === 'shift' && d.moved) { if (S.preview && !vid.paused) previewSync(); soon(); }
+  }
+  function tlWheel(e) {
+    e.preventDefault();
+    const p = tlAt(e), v = TL.view;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { v.c += (e.deltaX / p.w) * v.span; drawTimeline(); return; }
+    tlZoom(e.deltaY > 0 ? 1.2 : 1 / 1.2, v.c + (p.x / p.w - 0.5) * v.span);
+  }
+  function tlKey(e) {
+    const s = TL.s;
+    if (e.key === 'Escape') return;
+    e.stopPropagation();
+    if (!s || !s.audio || s.audio.state !== 'ok') return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      s.audio.nudge = Math.round(((s.audio.nudge || 0) + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.01 : 0.001)) * 2000) / 2000;
+      tlShowOff(); drawTimeline();
+      clearTimeout(TL.keyT); TL.keyT = setTimeout(() => { if (S.preview && !vid.paused) previewSync(); soon(); }, 400);
+    } else if (e.key === '+' || e.key === '=') { e.preventDefault(); tlZoom(0.5); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); tlZoom(2); }
+  }
+  // the card's "+12 ms" while dragging (the card itself isn't drawn again under the pointer)
+  function tlShowOff() { const b = $('.sc-off', card); if (b && TL.s && TL.s.audio) setText(b, fmtMs(TL.s.audio.nudge || 0)); }
+  function drawTimeline() {
+    const s = TL.s, cv = TL.cv;
+    if (!s || !cv || !cv.isConnected || !s.audio || !s.audio.pk || !s.audio.al) return;
+    const a = s.audio, pk = a.pk, v = TL.view, dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d'), css = getComputedStyle(card);
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const L = tlLanes(h), t0 = v.c - v.span / 2, pps = w / v.span, off = a.al.offset + (a.nudge || 0);
+    const ink = css.getPropertyValue('--ink-2').trim() || '#556', accent = css.getPropertyValue('--accent').trim() || '#e0316b', line = css.getPropertyValue('--line').trim() || '#ddd';
+    // a lane: its background, then the waveform (mirrored), each pixel the loudest of its bins
+    const lane = (pks, base, [y, lh], color, label) => {
+      g.fillStyle = css.getPropertyValue('--surface-2').trim() || '#f3f4f6'; g.fillRect(0, y, w, lh);
+      g.fillStyle = color;
+      const mid = y + lh / 2;
+      for (let x = 0; x < w; x++) {
+        const i0 = Math.floor((t0 + x / pps - base) / pk.bin), i1 = Math.max(i0 + 1, Math.floor((t0 + (x + 1) / pps - base) / pk.bin));
+        if (i1 <= 0 || i0 >= pks.length) continue;
+        let m = 0;
+        for (let i = Math.max(0, i0); i < Math.min(pks.length, i1); i++) if (pks[i] > m) m = pks[i];
+        const hh = Math.max(0.5, (m / 255) * (lh / 2 - 2));
+        g.fillRect(x, mid - hh, 1, hh * 2);
+      }
+      g.font = '600 11px system-ui, sans-serif'; g.textBaseline = 'top';
+      const tw = g.measureText(label).width;
+      g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(4, y + 3, tw + 8, 15);
+      g.fillStyle = '#333'; g.fillText(label, 8, y + 5);
+    };
+    lane(pk.rec, pk.t0, L.rec, ink, '錄影');
+    lane(pk.ref, off, L.ref, accent, '原曲');
+    // the ruler: ticks at a step that leaves room for the labels
+    const steps = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10], step = steps.find((x) => x * pps >= 70) || 10;
+    g.fillStyle = line; g.fillRect(0, L.ruler, w, 1);
+    g.fillStyle = ink; g.font = '600 10px system-ui, sans-serif'; g.textBaseline = 'top';
+    for (let t = Math.ceil(t0 / step) * step; t < t0 + v.span; t += step) {
+      const x = Math.round((t - t0) * pps) + 0.5;
+      g.fillRect(x, L.ruler, 1, 5);
+      const ss = t - Math.floor(t / 60) * 60, label = `${Math.floor(t / 60)}:${ss.toFixed(step < 0.01 ? 3 : step < 0.1 ? 2 : 1).padStart(step < 0.01 ? 6 : step < 0.1 ? 5 : 4, '0')}`;
+      g.fillText(label, x + 3, L.ruler + 5);
+    }
+    // the play's start, and a line under the pointer across both lanes (to compare their peaks)
+    if (s.play && s.play.cut != null) {
+      const x = (s.play.cut - t0) * pps;
+      if (x >= 0 && x <= w) { g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(Math.round(x), 0, 1, L.ruler); }
+    }
+    if (TL.hover != null) { g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(Math.round(TL.hover), 0, 1, L.ruler); }
   }
   // listen: from the music's start (or where the monitor is, inside it) with the clean audio on
   function tryListen(s) {
@@ -1223,7 +1447,7 @@
     ov.addEventListener('pointermove', move); ov.addEventListener('pointerup', up); ov.addEventListener('pointercancel', up);
   });
   function drawAll() { for (const st of STRIPS) drawStrip(st); drawOv(); paintTime(); }
-  new ResizeObserver(() => { if (S.step === 2) { const s = selSong(); for (const st of STRIPS) { const w = st.el.clientWidth; if (w && Math.abs(clamp(w / 30, 8, 30) - st.W) > 0.5) recenter(s, st.which); } drawAll(); } }).observe($('#step2'));
+  new ResizeObserver(() => { if (S.step === 2) { const s = selSong(); for (const st of STRIPS) { const w = st.el.clientWidth; if (w && Math.abs(clamp(w / 30, 8, 30) - st.W) > 0.5) recenter(s, st.which); } drawAll(); placeTl(); drawTimeline(); } }).observe($('#step2'));
 
   // keys in step 2: space plays, I / O set the ends, ← → a frame (Shift: a second), ↑ ↓ the songs
   document.addEventListener('keydown', (e) => {
@@ -1253,7 +1477,7 @@
 
   // ---------- step 3: export ----------
   function settings() {
-    return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, total: S.out.total };
+    return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false };
   }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
   // file names: the typed name (the song's title once it's known), else the recording's name and the song's number;
@@ -1268,15 +1492,68 @@
       return n;
     });
   }
-  const filmName = (list) => `${sanitize(S.out.title.trim() || (list[0] ? list[0].rec.name.replace(/\.[^.]+$/, '') + ' 合輯' : '合輯'))}.mp4`;
+  const filmName = (list) => `${sanitize(S.out.title.trim() || (list[0] ? list[0].rec.name.replace(/\.[^.]+$/, '') + (S.out.mode === 'kop' ? ' KOP' : ' 合輯') : '合輯'))}.mp4`;
   // what's drawn on the picture forces it to be made again (SDR); a film always is
-  const drawsOn = (st) => st.mode === 'one' || st.badge;
+  const drawsOn = (st) => st.mode !== 'each' || st.badge;
+
+  // ---------- KOP: the total of each song's best ----------
+  // (KING of Performai counts the best result of each song: in Japan's freedom mode a song can be played again and
+  // again in the time, abroad a credit's 4 tracks can repeat one; only plays that reached their result count.) The
+  // songs, by chart (song, difficulty, type), in the order they're first played; each one's plays and its best.
+  const chartKey = (s) => { const i = s.info || {}; return i.sid != null ? `${i.sid}|${i.diff || ''}|${i.type || ''}` : `?${s.id}`; };
+  const achOf = (s) => (s.info && s.info.ach != null ? s.info.ach : null);
+  function kopOf(list) {
+    const by = new Map();
+    for (const s of [...list].sort((a, b) => (a.rec === b.rec ? a.start - b.start : S.recs.indexOf(a.rec) - S.recs.indexOf(b.rec)))) {
+      const k = chartKey(s);
+      if (!by.has(k)) by.set(k, { key: k, plays: [], best: null });
+      const g = by.get(k);
+      g.plays.push(s);
+      if (achOf(s) != null && (!g.best || achOf(s) > achOf(g.best))) g.best = s;
+    }
+    const slots = [...by.values()];
+    return { slots, total: slots.reduce((a, g) => a + (g.best ? achOf(g.best) : 0), 0) };
+  }
+  // KOP's sessions: one credit (an international game's tracks), one freedom mode's 10–12 minutes — each an attempt
+  // with its own total. Another one starts with another recording, or after a break between two plays (one's end to
+  // the next one's start) clearly longer than this recording's usual one — 1.8 × the median, and over KOP_GAP s: the
+  // end-of-credit screens, a new login and mode select. (Between two tracks of one game there's only the song select,
+  // but a player can take two minutes over it: the plays' own gaps decide, not the clips', which are moved by hand.)
+  const KOP_GAP = 80;
+  function sessionsOf(list) {
+    const l = [...list].sort((a, b) => (a.rec === b.rec ? a.start - b.start : S.recs.indexOf(a.rec) - S.recs.indexOf(b.rec)));
+    const from = (s) => (s.play && s.play.cut != null ? s.play.cut : s.start), to = (s) => (s.play && s.play.end != null ? s.play.end : s.end);
+    const gaps = [];
+    for (let i = 1; i < l.length; i++) if (l[i].rec === l[i - 1].rec) gaps.push(from(l[i]) - to(l[i - 1]));
+    const sorted = gaps.slice().sort((a, b) => a - b), med = sorted.length ? sorted[sorted.length >> 1] : 0, apart = Math.max(KOP_GAP, 1.8 * med);
+    const out = [];
+    for (const s of l) {
+      const cur = out[out.length - 1], prev = cur && cur[cur.length - 1];
+      if (!cur || prev.rec !== s.rec || from(s) - to(prev) > apart) out.push([s]); else cur.push(s);
+    }
+    return out;
+  }
+  // the session KOP counts (S.kopPick: its first play's id, 'all', or null — the best total)
+  function kopSession(list) {
+    const all = sessionsOf(list);
+    if (all.length <= 1 || S.kopPick === 'all') return { all, pick: list, k: all.length <= 1 ? 0 : -1 };
+    let k = all.findIndex((x) => x[0].id === S.kopPick);
+    if (k < 0) { let bt = -1; all.forEach((x, i) => { const t = kopOf(x).total; if (t > bt) { bt = t; k = i; } }); }
+    return { all, pick: all[k], k };
+  }
+  // what goes into the film: every chosen play (in order), or each song's best (in the songs' order) — KOP: of the
+  // session it counts
+  function filmList(list, st) {
+    if (st.mode !== 'kop') return list;
+    const pick = kopSession(list).pick;
+    return st.best ? kopOf(pick).slots.map((g) => g.best).filter(Boolean) : pick;
+  }
   const hasClean = (s) => !!(s.audio && s.audio.state === 'ok' && cleanSpan(s));
   function renderStep3() {
     if (S.step !== 3) return;
-    const st = settings(), list = S.running || S.hasRun ? S.queue.flatMap((j) => j.songs) : chosen();
+    const st = settings(), picked = chosen(), one = st.mode !== 'each', kop = st.mode === 'kop';
+    const list = S.running || S.hasRun ? S.queue.flatMap((j) => j.songs) : one ? filmList(picked, st) : picked;
     $('#step3').classList.toggle('running', S.running);
-    const one = st.mode === 'one';
     // the settings shown as they are
     for (const i of $$('input[name=omode]')) { i.checked = i.value === st.mode; i.disabled = S.running; }
     for (const i of $$('input[name=badge]')) { i.checked = i.value === (st.badge ? 'on' : 'off'); i.disabled = S.running || !window.MaiSongs; }
@@ -1284,8 +1561,25 @@
     $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || !st.clean;
     setText($('#liveVal'), `${Math.round(st.live * 100)}%`);
     $('#filmSet').hidden = !one;
+    $('#ktitle').placeholder = kop ? '例如 KOP8 預選' : '例如 段位認定';
     if (document.activeElement !== $('#ktitle')) $('#ktitle').value = st.title;
-    for (const i of $$('input[name=total]')) { i.checked = i.value === (st.total ? 'on' : 'off'); i.disabled = S.running; }
+    // (KOP: the session it counts; each song's best only, or every play — in order, the total following each song's
+    // best)
+    const KS = kop ? kopSession(picked) : null, sess = KS ? KS.pick : picked;
+    const K = kop ? kopOf(sess) : null, repeats = K ? sess.length > K.slots.length : false;
+    $('#lblBest').hidden = $('#bestSeg').hidden = !kop || !repeats;
+    setText($('#allLbl'), `全部 ${sess.length} 次`);
+    $('#sessWrap').hidden = !KS || KS.all.length <= 1;
+    if (KS && KS.all.length > 1 && document.activeElement !== $('#kopSess')) {
+      const t0 = (x) => fmtDur(x[0].start);
+      $('#kopSess').replaceChildren(...KS.all.map((x, i) => el('option', { value: String(x[0].id), text: `第 ${i + 1} 場（${t0(x)} 起，${x.length} 首）總分 ${kopOf(x).total.toFixed(4)}%` })),
+        el('option', { value: 'all', text: '全部一起算' }));
+      $('#kopSess').value = KS.k < 0 ? 'all' : String(KS.pick[0].id);
+      $('#kopSess').disabled = S.running;
+    }
+    for (const i of $$('input[name=best]')) { i.checked = i.value === (st.best ? 'on' : 'off'); i.disabled = S.running; }
+    $('#badgeTipText').textContent = one ? '影片左上角會放這樣的歌曲資訊，合成一部時標上第幾首' : '影片左上角會放這樣的歌曲資訊';
+    tipFor = null;
     const nClean = list.filter(hasClean).length, nAud = list.filter((x) => x.audio).length;
     setText($('#cleanNote'), !nAud ? '' : nClean === list.length ? (list.length > 1 ? '每首都找到了' : '找到了') : `${nClean} / ${list.length} 首有原曲`);
     // HDR: a page can pass an HDR frame on but not change it (drawn — faded, a card on it — it becomes SDR), so an HDR
@@ -1303,12 +1597,28 @@
     setText($('#hdrNone'), many ? '都不是 HDR' : '這支不是 HDR');
     const big = list.some((s) => s.rec.info && s.rec.info.video && Math.min(s.rec.info.video.width, s.rec.info.video.height) > (st.maxShort || 1e9));
     const line = (cls, ...words) => el('li', { class: cls }, el('span', {}, ...words));
-    const lines = [one ? line(null, el('b', { text: `${list.length} 首合成一部` }), st.total ? '，開頭和結尾有標題卡，右上角顯示累計總分' : '') : line(null, el('b', { text: `${list.length} 首` }), '，每首一個 MP4')];
-    const noAch = list.filter((x) => !(x.info && x.info.ach != null));
-    if (one && st.total && noAch.length) lines.push(line('warn', `第 ${noAch.map(numberOf).join('、')} 首還沒有達成率，總分不會顯示（在歌曲資訊裡填）`));
+    const nums = (l) => `第 ${l.map(numberOf).join('、')} 首`;
+    const lines = [];
+    if (!kop) lines.push(one ? line(null, el('b', { text: `${list.length} 首合成一部` }), '，一首接一首') : line(null, el('b', { text: `${list.length} 首` }), '，每首一個 MP4'));
+    else if (K && !S.running && !S.hasRun) {
+      // KOP: the songs, the plays, the total of the bests
+      const scored = K.slots.filter((g) => g.best);
+      if (KS.all.length > 1) lines.push(line(null, `影片裡有 ${KS.all.length} 場（中間隔比較久的分開算），`, el('b', { text: KS.k < 0 ? '全部一起算' : `算第 ${KS.k + 1} 場` }), KS.k >= 0 && S.kopPick !== KS.pick[0].id ? '（總分最高的）' : ''));
+      lines.push(line(null, 'KOP：', el('b', { text: `${K.slots.length} 首歌` }), repeats ? `（打了 ${sess.length} 次），各取最好的一次，` : '，', '總分 ', el('b', { text: `${K.total.toFixed(4)}%` })));
+      for (const g of K.slots.filter((x) => x.plays.length > 1).slice(0, 3)) {
+        const name = songOf(g.plays[0]) ? songOf(g.plays[0]).t : titleOf(g.plays[0]);
+        lines.push(line(null, `「${name}」打了 ${g.plays.length} 次，`, g.best ? el('b', { text: `最好 ${achOf(g.best).toFixed(4)}%（${nums([g.best])}）` }) : '都還沒有達成率'));
+      }
+      lines.push(line(null, st.best || !repeats ? `影片放每首最好的一次（${list.length} 首），` : `影片照順序放全部 ${list.length} 次，`, '右上角顯示總分，最後是總分卡'));
+      const noAch = sess.filter((x) => achOf(x) == null);
+      if (noAch.length) lines.push(line('warn', `${nums(noAch)}沒有達成率（沒打完，或沒讀到：在歌曲資訊 ✎ 填上），不算進總分`));
+      const unknown = sess.filter((x) => !(x.info && x.info.sid != null));
+      if (unknown.length) lines.push(line('warn', `${nums(unknown)}還不知道是哪首歌：在 ✎ 選好，重複打的同一首才會只算最好的一次`));
+      if (!scored.length) lines.push(line('warn', '還沒有任何一首有達成率，算不出總分'));
+    } else lines.push(line(null, 'KOP：', el('b', { text: `${list.length} 首` }), '，右上角顯示總分'));
     // (read but not sure — a camera that moved, hands over the screen: worth a look before it's drawn or added up)
-    const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (one && st.total && x.info.ach != null && !x.info.achSure)));
-    if (guessed.length) lines.push(line('warn', `第 ${guessed.map(numberOf).join('、')} 首的${one && st.total ? '歌名或達成率' : '歌名'}是猜的，請在歌曲資訊（✎）裡看一下`));
+    const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (kop && x.info.ach != null && !x.info.achSure)));
+    if (guessed.length) lines.push(line('warn', `${nums(guessed)}的${kop ? '歌名或達成率' : '歌名'}是猜的，請在歌曲資訊（✎）裡看一下`));
     if (st.badge) lines.push(line(null, '左上角放', el('b', { text: '歌名、難度' }), list.some((x) => !songOf(x)) ? '（還不知道歌名的就不放）' : ''));
     if (st.clean) lines.push(line(nClean < list.length ? 'warn' : null, nClean ? `疊上原曲（${nClean === list.length ? '每首' : `${nClean} 首`}），現場聲音留 ${Math.round(st.live * 100)}%` : '還沒有找到原曲，會用錄到的聲音'));
     if (copy) {
@@ -1319,11 +1629,11 @@
       if (keep) lines.push(line(null, `HDR 的 ${nHdr} 首只淡聲音，畫面`, el('b', { text: '保留 HDR' })));
       else if (nHdr) lines.push(line('warn', 'HDR 會轉成 SDR（瀏覽器還不能修改 HDR 畫面），顏色可能和手機上不同'));
     }
-    const outs = one ? 1 : list.length, picked = (canPickFolder && outs > 1) || (canPickFile && outs === 1);
-    lines.push(line(null, picked ? (outs > 1 ? '選一個資料夾，直接存進去' : '選擇存放的位置，直接存進去') : '做好一個就下載一個'));
+    const outs = one ? 1 : list.length, saver = (canPickFolder && outs > 1) || (canPickFile && outs === 1);
+    lines.push(line(null, saver ? (outs > 1 ? '選一個資料夾，直接存進去' : '選擇存放的位置，直接存進去') : '做好一個就下載一個'));
     // (without a save picker each file is made in the browser's private files, or in memory when they can't take it —
     // export.js's guess, the same one: the bit rate at most, ×1.1)
-    if (!picked && room != null && list.length) {
+    if (!saver && room != null && list.length) {
       const rate = (s) => {
         const v = s.rec.info && s.rec.info.video, d = s.rec.info && s.rec.info.duration;
         if (copy) return d && s.rec.file ? (s.rec.file.size * 8) / d : 16e6;
@@ -1340,20 +1650,42 @@
     $('#runAll').hidden = finished;
     $('#runAll').disabled = !list.length || S.running;
     setText($('#runAll'), S.running ? '匯出中…' : one ? `合成 ${list.length} 首 →` : list.length > 1 ? `開始匯出 ${list.length} 首 →` : '開始匯出 →');
+    $('#runAll').disabled = !list.length || S.running || (kop && K && !K.slots.some((g) => g.best));
     $('#restart').hidden = !finished;
     $('#back3').disabled = S.running;
     $('#overallRow').hidden = !S.running && !S.hasRun;
     renderOverall();
     renderStepper();
   }
-  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=total]')) n.addEventListener('change', () => {
+  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=best]')) n.addEventListener('change', () => {
     const v = n.value;
     if (n.name === 'omode') S.out.mode = v; else S.out[n.name] = v === 'on';
     saveOut(); renderStep3();
   });
-  $('#live').addEventListener('input', () => { S.out.live = clamp(+$('#live').value / 100, 0, 1); saveOut(); setText($('#liveVal'), `${Math.round(S.out.live * 100)}%`); if (S.preview && !vid.paused) vid.volume = Math.max(0.05, S.out.live); });
+  // the song card as it will look: the first chosen song's card over a frame of its play (drawn when asked to)
+  let tipFor = null;
+  async function drawBadgeTip() {
+    const cv = $('#badgeCv'), list = chosen(), s = list.find((x) => songOf(x)) || list[0] || null, one = S.out.mode !== 'each';
+    const key = s ? `${s.id}|${s.info && s.info.sid}|${s.info && s.info.diff}|${s.info && s.info.type}|${one}|${list.length}` : `-|${one}`;
+    if (tipFor === key) return;
+    tipFor = key;
+    const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+    g.fillStyle = '#15171d'; g.fillRect(0, 0, W, H);
+    if (s) {
+      const t = s.play && s.play.cut != null ? s.play.cut + 25 : (s.start + s.end) / 2, a = thumbAt(s.rec, sampleAt(s.rec, t));
+      if (a) { const k = Math.max(W / a[3], H / a[4]); g.imageSmoothingQuality = 'high'; g.drawImage(a[0], a[1], a[2], a[3], a[4], (W - a[3] * k) / 2, (H - a[4] * k) / 2, a[3] * k, a[4] * k); }
+    }
+    const e = s && songOf(s) ? entryOf(s) : { title: '曲名', artist: '歌手', jacket: '', diff: 'master', level: '14+', type: 'dx' };
+    const b = await MaiOverlay.badge(e, H, one ? { label: `TRACK 1 / ${Math.max(1, list.length)}` } : {});
+    if (tipFor !== key) return;
+    g.drawImage(b.bmp, b.x, b.y);
+  }
+  for (const t of ['pointerenter', 'focus']) $('#badgeInfo').addEventListener(t, () => { drawBadgeTip().catch(() => {}); });
+  $('#badgeInfo').closest('.tipwrap').addEventListener('pointerenter', () => { drawBadgeTip().catch(() => {}); });
+  $('#live').addEventListener('input', () => { S.out.live = clamp(+$('#live').value / 100, 0, 1); S.out.liveHand = true; saveOut(); setText($('#liveVal'), `${Math.round(S.out.live * 100)}%`); if (S.preview && !vid.paused) vid.volume = Math.max(0.05, S.out.live); });
   $('#live').addEventListener('change', () => renderStep3());
   $('#ktitle').addEventListener('input', () => { S.out.title = $('#ktitle').value.slice(0, 60); saveOut(); renderOutputs(); });
+  $('#kopSess').addEventListener('change', () => { const v = $('#kopSess').value; S.kopPick = v === 'all' ? 'all' : +v; renderStep3(); });
   $('#ktitle').addEventListener('keydown', (e) => e.stopPropagation());
   function jobOf(s) { return S.queue.find((j) => j.songs.includes(s)); }
   function statusText(j) {
@@ -1370,7 +1702,7 @@
   function renderOutputs() {
     const st = settings(), live = S.running || S.hasRun;
     const outs = live ? S.queue.map((j) => ({ songs: j.songs, name: j.name, j }))
-      : st.mode === 'one' ? (chosen().length ? [{ songs: chosen(), name: filmName(chosen()), j: null }] : [])
+      : st.mode !== 'each' ? (() => { const l = filmList(chosen(), st); return l.length ? [{ songs: l, name: filmName(l), j: null }] : []; })()
         : (() => { const l = chosen(), n = namesFor(l); return l.map((s, k) => ({ songs: [s], name: n[k], j: null })); })();
     $('#rlist').replaceChildren(...outs.map(({ songs, name, j }) => {
       const run = j ? j.run : 'idle', cls = run === 'done' ? 'ok' : run === 'fail' ? 'bad' : run === 'running' ? 'busy' : '';
@@ -1381,7 +1713,8 @@
       else status.append(el('span', { class: 'dot-wait' }));
       const s0 = songs[0], dur = songs.reduce((a, x) => a + x.end - x.start, 0);
       const pic = songs.length > 1 ? el('span', { class: 'out-jks' }, ...songs.slice(0, 4).map((x) => songPic(x))) : songPic(s0);
-      const facts = songs.length > 1 ? `${songs.length} 首・${fmtDur(dur)}${songs.every((x) => x.info && x.info.ach != null) ? `・總分 ${songs.reduce((a, x) => a + x.info.ach, 0).toFixed(4)}%` : ''}`
+      const kopTotal = st.mode === 'kop' && songs.some((x) => achOf(x) != null) ? kopOf(songs).total : null;
+      const facts = songs.length > 1 || kopTotal != null ? `${songs.length} 首・${fmtDur(dur)}${kopTotal != null ? `・總分 ${kopTotal.toFixed(4)}%` : ''}`
         : `${fmtDur(dur)}・${fmtDur(s0.start)} → ${fmtDur(s0.end)}${s0.info && s0.info.ach != null ? `・${s0.info.ach.toFixed(4)}%` : ''}`;
       const main = el('div', { class: 'out-main' }, el('div', { class: 'out-title' }, el('b', { class: 'out-name', text: name, title: name }), el('span', { class: 'out-meta', text: facts })));
       if (j && j.result) main.append(el('div', { class: 'out-size' }, el('b', { text: fmtBytes(j.result.size) }), el('span', { class: 'saved', text: (j.result.copied ? '沒有重新壓縮' : `花了 ${fmtDur(j.result.took)}`) + (j.result.hdr ? '・保留 HDR' : songs.some(isHdr) ? '・轉成 SDR' : '') })));
@@ -1401,8 +1734,8 @@
     return { p, left: p > 0.02 && secs > 3 ? (secs / p) * (1 - p) : 0 };
   }
   function renderOverall() {
-    const ov3 = $('#overall'), q = S.queue, film = q.length === 1 && q[0].songs.length > 1;
-    if (!S.running && !S.hasRun) { ov3.replaceChildren(); $('#h3p').textContent = S.out.mode === 'one' ? '合成一部 MP4' : '每首存成一個 MP4'; return; }
+    const ov3 = $('#overall'), q = S.queue, film = q.length === 1 && !!q[0].film;
+    if (!S.running && !S.hasRun) { ov3.replaceChildren(); $('#h3p').textContent = S.out.mode === 'kop' ? 'KOP：每首最好的成績加起來，合成一部 MP4' : S.out.mode === 'one' ? '合成一部 MP4' : '每首存成一個 MP4'; return; }
     const done = q.filter((j) => j.run === 'done');
     const unit = film ? '部' : '首';
     if (!S.running) {
@@ -1466,28 +1799,36 @@
     const len = s.end - s.start, r0 = s.ev && s.ev.R0 != null ? s.ev.R0 - s.start : len - 10;
     return Math.max(0, Math.min(r0 + 2.2, len - 3.1));
   };
+  // An output's pieces: each song's clip (its card, its clean audio); a KOP film also the total at the top right —
+  // each song's best so far, added up, counting up at each result that beats its song's best — and a closing card.
+  // (A plain film is only the songs, one after another: TRACK 1 / 4 …)
   async function itemsFor(list, st, film) {
     const { w: W, h: H } = outSize(list, st.maxShort), n = list.length, entries = list.map(entryOf);
-    const items = [];
-    const total = film && st.total && entries.every((e) => e.ach != null);
-    let atlas = null;
-    if (total) {
-      atlas = await MaiOverlay.atlas();
-      items.push({ kind: 'card', dur: 3.2, ...(await MaiOverlay.intro({ title: st.title || 'maimai', sub: new Date(list[0].rec.file.lastModified || Date.now()).toLocaleDateString('zh-TW'), entries }, W, H)) });
-    }
+    const items = [], kop = film && st.mode === 'kop' ? kopOf(list) : null;
+    const atlas = kop ? await MaiOverlay.atlas() : null;
+    const slots = kop ? kop.slots.map((g) => entryOf(g.plays[0])) : [];
+    const best = kop ? kop.slots.map(() => null) : [], tries = kop ? kop.slots.map(() => 0) : [];
     let sum = 0;
     for (let k = 0; k < n; k++) {
       const s = list[k], e = entries[k], it = { kind: 'clip', file: s.rec.file, start: s.start, end: s.end, mix: mixOf(s, st) };
-      if (st.badge && songOf(s)) it.badge = await MaiOverlay.badge(e, H, film ? { track: k + 1, of: n } : {});
-      if (total) {
-        const h = await MaiOverlay.hud(entries, k, H, W);
-        it.hud = { ...h, at: resultAt(s), from: sum, to: sum + e.ach, atlas, plus: await MaiOverlay.plus(e.ach, H) };
-        sum += e.ach;
+      const slot = kop ? kop.slots.findIndex((g) => g.plays.includes(s)) : -1;
+      if (slot >= 0) tries[slot]++;
+      const label = !film ? '' : kop ? `TRACK ${slot + 1} / ${slots.length}${!st.best && tries[slot] > 1 ? `・第 ${tries[slot]} 次` : ''}` : `TRACK ${k + 1} / ${n}`;
+      if (st.badge && songOf(s)) it.badge = await MaiOverlay.badge(e, H, { label });
+      if (kop) {
+        const a = achOf(s), prev = best[slot], up = a != null && (prev == null || a > prev), before = best.slice();
+        if (up) best[slot] = a;
+        const to = best.reduce((x, v) => x + (v || 0), 0);
+        const h = await MaiOverlay.hud(slots, slot, before, best.slice(), H, W);
+        it.hud = { ...h, at: resultAt(s), from: sum, to, atlas,
+          plus: up ? await MaiOverlay.plus(to - sum, H, prev != null) : a != null ? await MaiOverlay.note(`沒有超過最佳 ${prev.toFixed(4)}%`, H) : null };
+        sum = to;
       }
       items.push(it);
     }
-    if (total) {
-      const o = await MaiOverlay.outro({ title: st.title, entries }, W, H, MaiSongs.rank);
+    if (kop) {
+      const ends = kop.slots.filter((g) => g.best).map((g) => ({ ...entryOf(g.best), plays: g.plays.filter((x) => achOf(x) != null).length }));
+      const o = await MaiOverlay.outro({ title: st.title, entries: ends }, W, H, MaiSongs.rank);
       items.push({ kind: 'card', dur: 5.5, bmp: o.bmp, total: { atlas, to: sum, at: 0.5, dur: 2.2, x: o.number.x, y: o.number.y, h: o.number.h, align: 'center' } });
     }
     return { items, size: drawsOn(st) ? { w: W, h: H } : null };
@@ -1495,9 +1836,9 @@
 
   let exWorker = null;
   $('#runAll').addEventListener('click', async () => {
-    const st = settings(), list = chosen();
+    const st = settings(), film = st.mode !== 'each', list = film ? filmList(chosen(), st) : chosen();
     if (!list.length || S.running) return;
-    const film = st.mode === 'one';
+    if (st.mode === 'kop' && !list.some((s) => achOf(s) != null)) { toast('還沒有任何一首有達成率：在歌曲資訊（✎）填上，才能算總分'); return; }
     const names = film ? [filmName(list)] : namesFor(list);
     // Chrome, Edge: straight to disk (one output: where to save it; several: a folder), so nothing big sits in memory
     let dir = null, handle = null;
@@ -1509,7 +1850,7 @@
       catch (e) { if (e && e.name === 'AbortError') { toast('沒有選擇存放的資料夾，已取消'); return; } dir = null; }
     }
     for (const j of S.queue) if (j.result && j.result.url) URL.revokeObjectURL(j.result.url);
-    S.queue = film ? [{ id: 1, songs: list, name: names[0], run: 'wait', p: 0, dur: list.reduce((a, x) => a + x.end - x.start, 0), err: '', result: null, handle: null, t0: 0 }]
+    S.queue = film ? [{ id: 1, songs: list, film: true, name: names[0], run: 'wait', p: 0, dur: list.reduce((a, x) => a + x.end - x.start, 0), err: '', result: null, handle: null, t0: 0 }]
       : list.map((song, k) => ({ id: k + 1, songs: [song], name: names[k], run: 'wait', p: 0, dur: song.end - song.start, err: '', result: null, handle: null, t0: 0 }));
     Object.assign(S, { running: true, hasRun: true, stop: false, dir, t0: performance.now() });
     renderStep3();
@@ -1580,7 +1921,7 @@
     for (const r of S.recs) { if (r.worker) r.worker.terminate(); if (r.recogWorker) r.recogWorker.terminate(); if (r.fetcher) r.fetcher.terminate(); if (r.url) URL.revokeObjectURL(r.url); dropDisk(r); }
     recogWait.length = 0; recogBusy = null; audioWait.length = 0;
     closeCard();
-    Object.assign(S, { recs: [], songs: [], cur: null, sel: null, hasRun: false, queue: [], pending: null, auto: true });
+    Object.assign(S, { recs: [], songs: [], cur: null, sel: null, hasRun: false, queue: [], pending: null, auto: true, kopPick: null });
     loadMonitor(null);
     goto(1);
   });

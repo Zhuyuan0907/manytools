@@ -20,7 +20,11 @@
       sample drawn 640 px across (MaiScreen.ringScore) — the plain sign of play, whatever the camera does (a phone on a
       stand, a stream's camera walked around). Where it's seen are the plays (stretches 9 s apart joined, ≥ 20 s), and
       the labels the screen's cells are learnt from; without cells (a moving camera) the edges follow the game's usual
-      timing. Without the ring (an old saved analysis, a browser that couldn't draw it), the screen stage below.
+      timing. The attract mode's demo plays (short, bright inside) don't count; with plays found this way, a segment
+      the ring never saw isn't a song. Without the ring in the plays but seen somewhere (a ring that isn't white, its
+      attract demo's white): the screen's cells there, dark for a whole play, bright in the menus, stand in for the
+      segmentation, and a play has to be tapped. Without any ring (an old saved analysis, a browser that couldn't draw
+      it), the screen stage below.
    4. The screen (screenStage; tuned on a real iPhone recording, side view, HEVC HDR 60 fps, checked by eye): the
       layout cells whose brightness differs most between the segmentation's play and other seconds are where the
       screen is (on a real game the play screen is dark, every menu, the title and the result bright). Over them each
@@ -168,6 +172,15 @@ const MaiDetect = (() => {
     // with no ring for ringOut s around them. Without cells (a moving camera), the game's usual timing: the track start
     // screen ringT0 s before the play, the result ringR0 s after it, shown ringR1 s
     ringOn: 0.5, ringMin: 10, ringCore: 0, ringBridge: 9, ringMinRun: 20, ringOut: 6, ringT0: 5.5, ringR0: 2.6, ringR1: 9,
+    ringLone: 4, // a ring sample with no other within 4 s isn't counted
+    retryChg: 3, // a quick retry: the ring gone ≥ 2 samples, the picture changing ≥ 3 × as much as the play usually does
+    ringBright: 85, ringDemo: 60, // a ring stretch shorter than 60 s whose inside is brighter than 85 (median luma) is an
+    //              attract demo, not a play
+    // by the screen's dark stretches (no white ring in the plays): the play / other classes 1 sd apart are enough; the
+    // most tapped plays 0.03 above the recording's usual share of high onsets, a play under 40 % of the way isn't one
+    dispSep: 1, tapApart: 0.03, tapKeep: 0.4,
+    dispIn: 0.6, dispCells: 4, dispMed: 7, dispApart: 15, dispMinRun: 40, // the screen's cells: inside 0.6 of the ring,
+    //   ≥ 4 of them; their brightness' running median over ±7 s; two classes ≥ 15 apart (desc units); plays ≥ 40 s dark
     mapEvents: 2, // the screen map needs this many sure events…
     mapShare: 0.15, // …and keeps this share of the layout cells (those that change most at them)
     // the default clip (seconds)
@@ -583,6 +596,52 @@ const MaiDetect = (() => {
   }
 
   // ---------- the screen ----------
+  // the dark stretches of the screen's cells (inside the rings analyze.js saw, 0.6 of the way out) → { runs: [{ a, b }],
+  // screen: the cells inside the ring (all of the screen, for learning its look from) } | null (no ring seen, too few
+  // cells, no clear dark and bright)
+  function displayRuns(f, D) {
+    const v = f.video, times = f.times, N = times.length, refs = v.ringRefs;
+    if (!refs || !refs.length || !v.desc) return null;
+    const dw = v.dw, dh = v.dh, L = dw * dh * 3;
+    // (the screen: the median of the rings seen — one may be a wrong fit, the camera may have moved a little — as a
+    // circle as big as they are; the cells are coarse)
+    const W0 = refs[0].w, H0 = refs[0].h, ok = refs.filter((r) => r.w === W0 && r.h === H0 && r.e);
+    if (!ok.length) return null;
+    const mx = median(ok.map((r) => r.e.cx)), my = median(ok.map((r) => r.e.cy)), mr = median(ok.map((r) => Math.sqrt(r.e.a * r.e.b)));
+    const inside = (rad) => {
+      const out = new Set();
+      for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
+        const px = ((x + 0.5) * W0) / dw - mx, py = ((y + 0.5) * H0) / dh - my;
+        if (px * px + py * py <= (rad * mr) ** 2) out.add(y * dw + x);
+      }
+      return out;
+    };
+    const cells = [...inside(D.dispIn)];
+    if (cells.length < D.dispCells) return null;
+    // each sample's screen brightness (desc's Y, relative to the picture), its running median over ±dispMed s
+    const y = new Float64Array(N);
+    for (let i = 0; i < N; i++) { let s = 0; for (const c of cells) s += v.desc[i * L + c * 3]; y[i] = s / cells.length; }
+    const sm = new Float64Array(N);
+    for (let i = 0; i < N; i++) { const [i0, i1] = samplesIn(times, times[i] - D.dispMed, times[i] + D.dispMed); sm[i] = median(Array.from(y.subarray(i0, i1 + 1))); }
+    // two classes (2-means), clearly apart
+    let lo = quantile(Array.from(sm), 0.2), hi = quantile(Array.from(sm), 0.8);
+    for (let it = 0; it < 20; it++) {
+      const t = (lo + hi) / 2; let a = 0, na = 0, b = 0, nb = 0;
+      for (let i = 0; i < N; i++) if (sm[i] < t) { a += sm[i]; na++; } else { b += sm[i]; nb++; }
+      if (!na || !nb) return null;
+      lo = a / na; hi = b / nb;
+    }
+    if (hi - lo < D.dispApart) return null;
+    const thr = (lo + hi) / 2, runs = [];
+    for (let i = 0; i < N;) {
+      if (!(sm[i] < thr)) { i++; continue; }
+      let j = i;
+      while (j + 1 < N && sm[j + 1] < thr) j++;
+      if (times[j] - times[i] >= D.dispMinRun) runs.push({ a: times[i], b: times[j] });
+      i = j + 1;
+    }
+    return runs.length ? { runs, screen: inside(1) } : null;
+  }
   // Where the screen is and when it shows play, learnt from the segmentation's play / other seconds: the layout cells
   // whose brightness (relative to the whole picture) differs most between the two, the sign of that difference, and a
   // threshold halfway between the classes. Then the plays as stretches of play-like samples, and per play: the cut into
@@ -592,11 +651,54 @@ const MaiDetect = (() => {
     const v = f.video, times = f.times, N = times.length;
     if (!v || N < 20) return null;
     // the play screen's ring (analyze.js, when it looked): where it's seen is play, whatever the camera does — the
-    // labels to learn the screen's cells from, and the plays themselves
-    const R = v.ring && v.ring.length >= N ? v.ring : null;
+    // labels to learn the screen's cells from, and the plays themselves. Not the game's attract demo (a song playing
+    // itself for ~50 s while nobody plays): its ring is over the song's bright jacket art, where a real play is
+    // dimmed — a stretch of ring samples (joined over ringBridge s) shorter than ringDemo s whose inside is bright
+    // (median ringIn above ringBright) is left out. (A real song can be as bright, with its movie on: it's longer.)
+    let R = v.ring && v.ring.length >= N ? Float32Array.from(v.ring) : null;
+    const RI = v.ringIn && v.ringIn.length >= N ? v.ringIn : null;
+    // (a lone ring sample — a menu's circle for a moment — with no other within ringLone s doesn't count: at a play's
+    // edge it would stretch the play over the track start screen)
+    if (R) {
+      const on = Uint8Array.from(R, (x) => (x >= D.ringOn ? 1 : 0));
+      for (let i = 0; i < N; i++) {
+        if (!on[i]) continue;
+        let near = false;
+        for (let k = i - 1; k >= 0 && times[i] - times[k] <= D.ringLone && !near; k--) if (on[k]) near = true;
+        for (let k = i + 1; k < N && times[k] - times[i] <= D.ringLone && !near; k++) if (on[k]) near = true;
+        if (!near) R[i] = 0;
+      }
+    }
+    if (R && RI) {
+      for (let i = 0; i < N;) {
+        if (!(R[i] >= D.ringOn)) { i++; continue; }
+        let j = i;
+        for (let k = i + 1; k < N && times[k] - times[j] <= D.ringBridge; k++) if (R[k] >= D.ringOn) j = k;
+        const ins = [];
+        for (let k = i; k <= j; k++) if (R[k] >= D.ringOn && Number.isFinite(RI[k])) ins.push(RI[k]);
+        if (ins.length && times[j] - times[i] < D.ringDemo && median(ins) > D.ringBright) for (let k = i; k <= j; k++) R[k] = 0;
+        i = j + 1;
+      }
+    }
+    // (only stretches as long as a play count: a ring that isn't white passes now and then for a moment)
     let nRing = 0;
-    if (R) for (let i = 0; i < N; i++) if (R[i] >= D.ringOn) nRing++;
+    if (R) {
+      for (let i = 0; i < N;) {
+        if (!(R[i] >= D.ringOn)) { i++; continue; }
+        let j = i, n = 1;
+        for (let k = i + 1; k < N && times[k] - times[j] <= D.ringBridge; k++) if (R[k] >= D.ringOn) { j = k; n++; }
+        if (times[j] - times[i] >= D.ringMinRun) nRing += n;
+        i = j + 1;
+      }
+    }
     const byRing = nRing >= D.ringMin;
+    // No ring in the plays (a ring that isn't white, over a dark movie), but the screen seen somewhere (an attract
+    // demo's ring: ringRefs) and a camera that stays more or less put: the screen's own cells, where a play is dark
+    // for its whole length and the menus, the results and the attract screens are bright. Their dark stretches
+    // (≥ dispMinRun s) stand in for the segmentation's play — whose sound and whole-picture evidence can't tell a menu
+    // with loud music, or the attract mode, from a song.
+    const disp = !byRing ? displayRuns(f, D) : null;
+    if (disp) segs = disp.runs;
     if (!byRing && !segs.length) return null;
     const NC = v.dw * v.dh, L = NC * 3, desc = v.desc;
     const lab = new Int8Array(N);
@@ -624,7 +726,8 @@ const MaiDetect = (() => {
       const mp = sp / np, mo = so / no, vp = qp / np - mp * mp, vo = qo / no - mo * mo;
       cd[c] = (mp - mo) / Math.sqrt(Math.max(0, (vp + vo) / 2) + 1);
     }
-    let cells = Array.from({ length: NC }, (_, c) => c).filter((c) => Math.abs(cd[c]) >= D.scrD)
+    // (by the screen's dark stretches: its look learnt from its own cells only — not the player, the lights around it)
+    let cells = Array.from({ length: NC }, (_, c) => c).filter((c) => Math.abs(cd[c]) >= D.scrD && (!disp || disp.screen.has(c)))
       .sort((x, y) => Math.abs(cd[y]) - Math.abs(cd[x])).slice(0, Math.max(D.scrMinCells, Math.round(NC * D.scrShare)));
     // (by the ring, the plays don't need the cells — a camera that moves has none to learn — only the edges around
     // them do, and those fall back on the game's usual timing)
@@ -639,7 +742,9 @@ const MaiDetect = (() => {
     const P = [], O = [];
     for (let i = 0; i < N; i++) if (lab[i] > 0) P.push(like[i]); else if (lab[i] < 0) O.push(like[i]);
     const mp = median(P), mo = median(O), so = median(O.map((x) => Math.abs(x - mo))) * 1.4826 || 1;
-    if (!byRing && !((mp - mo) / so >= D.scrSep)) return null;
+    // (by the screen's dark stretches, already two clear classes: the attract mode, dark and bright in turn, widens
+    // the other class — apart by less is enough)
+    if (!byRing && !((mp - mo) / so >= (disp ? D.dispSep : D.scrSep))) return null;
     if (byRing && cells.length && !((mp - mo) / so >= D.scrSep)) cells = [];
     const thr = (mp + mo) / 2, isPlay = byRing ? (i) => R[i] >= D.ringOn : (i) => like[i] > thr;
     // the plays
@@ -736,7 +841,7 @@ const MaiDetect = (() => {
       }
       p.r1Searched = r1 >= r0 ? times[r1] : p.R0;
     });
-    return { cells, plays, sc, wd };
+    return { cells, plays, sc, wd, byRing, disp: !!disp };
   }
 
   // ---------- the whole thing ----------
@@ -776,9 +881,12 @@ const MaiDetect = (() => {
       scr: p, cut: p.cut, ev: { T0: p.T0, P0: null, P1: null, R0: p.R0, R1: p.R1 }, k: { T0: p.kT0, R0: p.kR0, R1: p.kR1 },
       idx: { cut: p.cut != null ? p.i : null, T0: p.iT0, R0: p.iR0, R1: p.iR1 }, r1Searched: p.r1Searched,
     })) : segs.map(plain);
+    // (not when the screen is sure where the plays are: the ring seen in two or more, or the screen's own dark
+    // stretches — a segment of the sound's alone is then a menu with music, the attract mode, the coin's mode select)
+    const trusted = scr && ((scr.byRing && scr.plays.length >= 2) || scr.disp);
     if (scr) {
       for (const s of segs) {
-        if (!songs.some((sg) => sg.scr && Math.min(s.b, sg.seg.b) - Math.max(s.a, sg.seg.a) > 0.5 * (s.b - s.a))) songs.push(plain(s));
+        if (!songs.some((sg) => sg.scr && Math.min(s.b, sg.seg.b) - Math.max(s.a, sg.seg.a) > 0.5 * (s.b - s.a)) && !trusted) songs.push(plain(s));
       }
       songs.sort((x, y) => x.seg.a - y.seg.a);
     }
@@ -1026,6 +1134,20 @@ const MaiDetect = (() => {
       if (sg.seg.b - sg.seg.a < D.normal[0] && Math.max(sg.ev.P1, sg.ev.R0 ?? -Infinity) > nStart - 2) songs.splice(i, 1);
     }
 
+    // (by the screen's dark stretches alone, the attract mode's dark screens and a login can pass for a play: a play is
+    // tapped — the share of the sound's onsets that are high (the hands on the glass) clearly above the recording's
+    // usual, as in its most tapped plays. One that isn't, when the plays and the rest are clearly apart, goes)
+    if (scr && scr.disp && songs.length >= 2) {
+      const col = E.cols.find((c) => c.name === 'hfShare');
+      if (col) {
+        const mean = (a, b) => { let x = 0, n = 0; for (let t = Math.max(0, Math.floor(a)); t < Math.min(T, Math.ceil(b)); t++) if (Number.isFinite(col.x[t])) { x += col.x[t]; n++; } return n ? x / n : NaN; };
+        const hf = songs.map((sg) => mean(sg.cut != null ? sg.cut : sg.seg.a, sg.scr && sg.scr.end != null ? sg.scr.end : sg.seg.b));
+        const base = median(Array.from(col.x).filter(Number.isFinite)), sorted = hf.filter(Number.isFinite).sort((x, y) => y - x);
+        const top = median(sorted.slice(0, Math.max(1, Math.ceil(sorted.length / 2))));
+        if (top - base > D.tapApart) for (let i = songs.length - 1; i >= 0; i--) if (!(hf[i] >= base + D.tapKeep * (top - base))) songs.splice(i, 1);
+      }
+    }
+
     // the default clips
     const out = songs.map((sg) => {
       const { ev, k } = sg;
@@ -1076,6 +1198,22 @@ const MaiDetect = (() => {
       if (cutEnd) flags.push('cut-end');
       if (play < D.normal[0] && !cutStart && !cutEnd) flags.push('short');
       if (play >= D.long[0] && play <= D.long[1]) flags.push('long');
+      // (freedom mode's quick retries: the ring runs on through every attempt and only the last one reaches the result —
+      // a play longer than the longest songs, or twice the ring gone for two samples or more where the picture changes a
+      // lot (≥ retryChg × the play's usual change, not in its last 15 s; once is a hand or the camera): marked, for the
+      // user to drag the start to the last attempt)
+      if (p && scr && scr.byRing && v && p.cut != null && p.end != null) {
+        const R = v.ring, [i0, i1] = samplesIn(times, p.cut, p.end - 15), ch = [];
+        for (let i = i0; i <= i1; i++) ch.push(v.chg[i]);
+        const usual = median(ch);
+        let retries = 0;
+        for (let i = Math.max(1, i0); i < i1; i++) {
+          if (!(R[i] < D.ringOn) || !(R[i - 1] >= D.ringOn) || !(R[i + 1] < D.ringOn)) continue;
+          if (Math.max(v.chg[i], v.chg[i + 1]) >= D.retryChg * usual) retries++;
+          while (i < i1 && !(R[i + 1] >= D.ringOn)) i++;
+        }
+        if (retries >= 2 || play > D.long[1] + 5) flags.push('retry');
+      }
       let sure = p ? p.known && (ev.T0 != null || cutStart) && (ev.R1 != null || ev.R0 != null || cutEnd)
         : !sg.boost && sg.mean > D.sureLLR && sg.pos >= D.surePos && (!v || sg.cut != null || ev.R0 != null);
       if (flags.includes('short') && (!v || ev.T0 == null || ev.R0 == null)) sure = false;

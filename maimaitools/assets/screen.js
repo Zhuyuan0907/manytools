@@ -300,9 +300,22 @@ const MaiScreen = (() => {
     return [...h, 1];
   }
 
+  // how bright the screen is inside an ellipse (its median luma at 120 points within 0.75 of the way out): a real play
+  // is dimmed (30–70 on the recordings here, a bright moment ~120), the game's attract demo — a song playing itself
+  // while nobody plays, over its bright jacket art — ~100
+  function innerLuma(Y, w, h, e) {
+    const ct = Math.cos(e.th), st = Math.sin(e.th), v = [];
+    for (const r of [0.15, 0.3, 0.45, 0.6, 0.75]) for (let k = 0; k < 24; k++) {
+      const t = (k / 24) * 2 * Math.PI, x = Math.round(e.cx + r * (e.a * Math.cos(t) * ct - e.b * Math.sin(t) * st)), y = Math.round(e.cy + r * (e.a * Math.cos(t) * st + e.b * Math.sin(t) * ct));
+      if (x >= 0 && y >= 0 && x < w && y < h) v.push(Y[y * w + x]);
+    }
+    v.sort((a, b) => a - b);
+    return v.length ? v[v.length >> 1] : NaN;
+  }
   // at a glance (for every second of a recording): is the play screen's ring here — a big ellipse most of whose
-  // length is a thin bright line, with thick spots on it every 45° (its dots)? → { score 0…1, cover, dots }. Drawn
-  // small (about 640 px across) it takes a few tens of milliseconds.
+  // length is a thin bright line, with thick spots on it every 45° (its dots)? → { score 0…1, cover, dots, inner
+  // (innerLuma), e (the ellipse, in img's pixels) }. Drawn small (about 640 px across) it takes a few tens of
+  // milliseconds.
   function ringScore(img) {
     const k = Math.max(1, Math.round(img.width / 640)), s = shrink(img, k);
     const { xs, ys } = ridges(s.Y, s.S, s.w, s.h, 3);
@@ -329,7 +342,8 @@ const MaiScreen = (() => {
       for (const a of angs) { const d = ((a - 22.5 - phi) % 45 + 45 + 22.5) % 45 - 22.5; if (Math.abs(d) < 8) n++; }
       dots = Math.max(dots, n);
     }
-    return { score: Math.min(1, fit.cover / 0.8) * Math.min(1, dots / 6), cover: fit.cover, dots: Math.min(8, dots) };
+    return { score: Math.min(1, fit.cover / 0.8) * Math.min(1, dots / 6), cover: fit.cover, dots: Math.min(8, dots), inner: innerLuma(s.Y, s.w, s.h, e),
+      e: { cx: e.cx * k, cy: e.cy * k, a: e.a * k, b: e.b * k, th: e.th } };
   }
 
   // the screen from one play frame (null when there's no clear ring with its dots)

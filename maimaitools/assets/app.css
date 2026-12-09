@@ -212,7 +212,7 @@ main { min-height: 0; display: flex; flex-direction: column; }
 .rec-tab.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 600; }
 .edit {
   display: grid; overflow: hidden; padding: 0 20px 14px;
-  grid-template-columns: minmax(0, 1fr) clamp(250px, 25vw, 340px);
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 26vw, 360px);
   grid-template-rows: minmax(0, 1fr) auto auto auto;
   grid-template-areas: "mon songs" "ctl songs" "edges edges" "ov ov";
   gap: 10px 16px;
@@ -341,7 +341,7 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 /* ================= in-between widths and heights ================= */
 /* ================= 2026-12: songs read, clean audio, a film ================= */
 /* step 1: a YouTube link */
-.yt { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.yt { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .yt svg { flex: none; color: var(--accent); }
 .yt input { flex: 1; min-width: 0; height: 36px; border: 0; background: transparent; outline: 0; font-size: .95rem; }
 .yt input::placeholder { color: var(--muted); }
@@ -351,10 +351,18 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 /* step 2: a song's jacket and what was read */
 .song img.song-jk { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; display: block; background: #2a2f3a; box-shadow: 0 0 0 1px rgba(0,0,0,.08); }
 .song.off img.song-jk { opacity: .5; }
-.song { grid-template-columns: auto 64px minmax(0, 1fr) auto auto; }
-.song-sub { display: flex; align-items: center; gap: 6px; }
+/* (the chart and the achievement a line of their own, never cut; the clean audio and the time under them; the
+   buttons one above the other) */
+.song { grid-template-columns: auto 64px minmax(0, 1fr) auto; column-gap: 9px; }
+.song-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; overflow: visible; }
 .song-sub > * { flex: none; }
-.song-sub > .song-time { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.song-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: .78rem; color: var(--muted); white-space: nowrap; }
+.song-meta > .au { flex: none; }
+.song-meta > .song-time { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.song-meta b { color: var(--ink-2); }
+.song-btns { display: grid; gap: 2px; align-self: stretch; align-content: space-between; }
+.song .song-btns .icon-btn { width: 28px; height: 28px; }
+.song .icon-btn.card-btn { color: var(--ink-2); }
 .diff { flex: none; padding: 0 6px; border-radius: 6px; color: #fff; font-size: .72rem; line-height: 1.55; letter-spacing: .02em; font-weight: 800; }
 .d-basic { background: #22bb5b; } .d-advanced { background: #e98a12; } .d-expert { background: #e83f57; } .d-master { background: #9e45e2; } .d-remaster { background: #b47fe6; }
 .ach { flex: none; font-weight: 700; color: var(--ink); }
@@ -363,7 +371,7 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 .au-ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .au-busy { color: var(--muted); background: var(--surface-2); }
 .au-none, .au-error { color: var(--muted); background: transparent; border: 1px dashed var(--line-strong); }
-.song .icon-btn.edit svg { fill: none; }
+.song .icon-btn.card-btn svg { fill: none; display: block; }
 
 /* the monitor's clean-audio switch */
 .ctl .btn.clean.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
@@ -434,7 +442,7 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 
 @media (max-width: 900px) { .hero { grid-template-columns: 1fr; } .hero-art { display: none; } }
 @media (max-width: 1100px) and (min-width: 641px) {
-  .edit { grid-template-columns: minmax(0, 1fr) 250px; }
+  .edit { grid-template-columns: minmax(0, 1fr) 270px; }
   .edge-hint { display: none; }
   .xset { grid-template-columns: auto auto auto; justify-content: start; }
   .plan { grid-column: 1 / -1; }
@@ -592,3 +600,27 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 .toast-act { margin-left: 10px; padding: 2px 10px; border: 0; border-radius: 7px; background: rgba(255, 255, 255, .18); color: #fff; font-weight: 700; cursor: pointer; }
 .toast-act:hover { background: rgba(255, 255, 255, .3); }
 .edges.none .edge-time, .edges.none .handle { visibility: hidden; }
+
+/* ================= 2026-12 (v3): KOP apart from a plain film, the song card's look on hover ================= */
+.tipwrap { position: relative; display: inline-flex; }
+.info-btn { width: 24px; height: 24px; margin: -3px 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: help; }
+.info-btn:hover, .info-btn:focus-visible { color: var(--accent-strong); background: var(--accent-soft); outline: 0; }
+.tip { position: absolute; left: -12px; top: calc(100% + 8px); z-index: 30; width: 420px; padding: 8px; border-radius: 12px; background: var(--surface); box-shadow: 0 14px 36px rgba(0, 0, 0, .22), 0 0 0 1px var(--line); display: grid; gap: 6px; opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity .12s, transform .12s, visibility 0s .12s; pointer-events: none; font-weight: 500; }
+.tipwrap:hover .tip, .info-btn:focus-visible + .tip { opacity: 1; visibility: visible; transform: none; transition: opacity .12s, transform .12s; }
+.tip canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 8px; background: #15171d; display: block; }
+.tip-text { font-size: .8rem; color: var(--ink-2); line-height: 1.4; }
+/* the timing of a song's clean audio: a timeline over the two ends' strips and the whole recording (the card open)
+   — the recording's waveform above, the clean audio's below, dragged into place */
+.tlp { position: absolute; z-index: 4; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 6px 8px 8px; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 -6px 18px rgba(0, 0, 0, .08); }
+.tlp[hidden] { display: none; }
+.tlp-head { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.tlp-title { font-size: .88rem; margin-right: 4px; }
+.tlp-gap { flex: 1; }
+.tlp .btn.small { padding-inline: 10px; }
+.tl-cv { width: 100%; height: 100%; min-height: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); cursor: grab; touch-action: none; display: block; }
+.tl-cv.shifting { cursor: ew-resize !important; }
+.tl-cv:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+.tl-hint { color: var(--muted); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sc-note { margin: -2px 0 0; color: var(--muted); font-size: .8rem; }
+.sess { display: inline-flex; align-items: center; gap: 8px; }
+.sess select { height: 36px; max-width: 22em; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-size: .86rem; }
