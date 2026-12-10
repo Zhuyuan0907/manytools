@@ -109,7 +109,11 @@
   const selSong = () => S.songs.find((s) => s.id === S.sel) || null;
   const numberOf = (song) => songsOf(song.rec).indexOf(song) + 1;
   const titleOf = (song) => song.name.trim() || `第 ${numberOf(song)} 首`;
-  const fadeLen = () => +($('input[name=fade]:checked') || { value: 0.5 }).value;
+  // step 3's settings: selects and checkboxes, by name ('on' | 'off' for a checkbox)
+  const ctl = (name) => $(`[name=${name}]`);
+  const optOf = (name) => { const n = ctl(name); return n.type === 'checkbox' ? (n.checked ? 'on' : 'off') : n.value; };
+  const setOpt = (name, v, off) => { const n = ctl(name); if (n.type === 'checkbox') n.checked = v === 'on'; else n.value = v; n.disabled = !!off; };
+  const fadeLen = () => +ctl('fade').value;
   const isHdr = (song) => !!(song.rec.info && song.rec.info.video && song.rec.info.video.hdr);
 
   // the rule learned from the handles, kept in this browser for the next recording
@@ -133,7 +137,6 @@
   function saveOut() { try { localStorage.setItem('zt-maimai-out', JSON.stringify(S.out)); } catch {} }
 
   // ---------- steps ----------
-  const STEP_NAMES = ['放入毛片', '檢查每首歌', '匯出'];
   function allowed(n) {
     if (S.running) return n === 3;
     if (n === 1) return true;
@@ -163,7 +166,9 @@
       b.disabled = !allowed(n);
       b.setAttribute('aria-current', n === S.step ? 'step' : 'false');
     }
-    $('#mStep').replaceChildren(`步驟 ${S.step}／3・`, el('b', { text: STEP_NAMES[S.step - 1] }));
+    // (the title bar: what's being worked on)
+    const r = S.cur || S.recs[0];
+    setText($('#mStep'), !r ? 'maimai 剪輯' : S.recs.length > 1 ? `${r.name} 等 ${S.recs.length} 支` : r.name);
   }
   function render() {
     renderStepper();
@@ -382,23 +387,57 @@
   }
   // what the screens said, into the song: the jacket's song (with this chart, when it has several), its level; a song
   // fixed by hand stays as it is
+  // the result screen's own count of the chart's notes, when its judgments add up to it (or it was read twice the
+  // same: the combo's denominator, and a third of the score's maximum): a chart has exactly that many, so it says
+  // which chart this was — surer than the difficulty's colour, and than a jacket seen at an angle
+  const notesOf = (res) => (res && res.checks && (res.sure || res.checks.notes === true) && res.total > 0 ? res.total : null);
+  // (the chart of a song with that many notes; the difficulty and type read first, should two have as many)
+  function chartByNotes(song, notes, diff, type) {
+    if (!song || !notes) return null;
+    const l = MaiSongs.sheets(song).filter((x) => x.notes === notes && x.type !== 'utage');
+    return l.find((x) => x.diff === diff && (!type || x.type === type)) || l.find((x) => x.diff === diff) || l.find((x) => !type || x.type === type) || l[0] || null;
+  }
   function applyInfo(s, info) {
-    if (s.info && s.info.hand) return;
-    const top = info.jk[0], second = info.jk[1];
-    let song = null, sure = false;
+    if (s.info && s.info.hand) {
+      // (what was set by hand stays; the screen's other numbers are still the screen's)
+      if (info.res && !s.info.res) s.info.res = info.res;
+      if (info.crop && !s.info.crop) s.info.crop = info.crop;
+      return;
+    }
+    const top = info.jk[0], second = info.jk[1], notes = notesOf(info.res);
+    let song = null, sure = false, diff = info.diff, type = info.type, byNotes = false;
     if (top && top.r >= 0.5) {
       const cands = MaiSongs.byJacket(top.k);
-      song = cands.find((x) => MaiSongs.sheet(x, info.type, info.diff || 'master')) || cands[0] || null;
+      song = (notes && cands.find((x) => chartByNotes(x, notes, diff, type))) || cands.find((x) => MaiSongs.sheet(x, info.type, info.diff || 'master')) || cands[0] || null;
       // (the screen found without its ring is less exact: never sure then)
       sure = !info.bright && top.r >= 0.68 && (!second || top.r - second.r >= 0.08);
     }
-    setSong(s, song, { diff: info.diff, type: info.type, sure });
+    if (notes) {
+      let hit = chartByNotes(song, notes, diff, type), firm = !!hit;
+      if (!hit && !sure) {
+        // (a jacket that wasn't clear: of the ones it looked like, the song with a chart of exactly this many notes —
+        // sure when that chart is of the difficulty read too)
+        const found = [];
+        for (const c of info.jk) {
+          if (c.r < 0.3) continue;
+          for (const x of MaiSongs.byJacket(c.k)) { const h = chartByNotes(x, notes, diff, type); if (h && !found.some((f) => f.song === x)) found.push({ song: x, h }); }
+        }
+        const same = found.filter((f) => !diff || f.h.diff === diff);
+        const one = same.length === 1 ? same[0] : found.length === 1 ? found[0] : null;
+        if (one) { song = one.song; hit = one.h; firm = same.length === 1; }
+      }
+      if (hit) { diff = hit.diff; type = hit.type; sure = firm; byNotes = firm; }
+    }
+    setSong(s, song, { diff, type, sure });
     // (sure: a clear margin, and most of the later frames agreeing — a hand over a digit in two of them doesn't make it)
     const achOfRead = (a) => ({ ach: a ? a.value : null, achText: a ? a.text : null, achSure: !!(a && a.conf >= 0.05 && a.votes >= Math.min(2, a.of) && a.votes >= 0.6 * a.of) });
-    Object.assign(s.info, { ...achOfRead(info.ach), crop: info.crop || null, jk: info.jk, screen: info.screen });
+    Object.assign(s.info, { ...achOfRead(info.ach), crop: info.crop || null, jk: info.jk, screen: info.screen, res: info.res || null, byNotes });
     if (info.bright) s.info.achSure = false;
-    // (two players: what each screen said, the user's side in the fields above)
-    if (info.sides) s.info.sides = info.sides.map((x) => ({ diff: x.diff, type: x.type, ...achOfRead(x.ach), crop: x.crop || null }));
+    // (two players: what each screen said, the user's side in the fields above; each one's chart by its own notes)
+    if (info.sides) s.info.sides = info.sides.map((x) => {
+      const h = chartByNotes(song, notesOf(x.res), x.diff, x.type);
+      return { diff: h ? h.diff : x.diff, type: h ? h.type : x.type, ...achOfRead(x.ach), crop: x.crop || null, res: x.res || null };
+    });
   }
   // two players: the user is the other one — each song's fields (as they are now, hand-fixed or not) go back to the
   // side they were, the other side's come in
@@ -409,9 +448,9 @@
     for (const s of songsOf(rec)) {
       const i = s.info;
       if (!i || !i.sides) continue;
-      i.sides[was] = { diff: i.diff, type: i.type, ach: i.ach, achText: i.achText, achSure: i.achSure, crop: i.crop };
+      i.sides[was] = { diff: i.diff, type: i.type, ach: i.ach, achText: i.achText, achSure: i.achSure, crop: i.crop, res: i.res || null };
       const o = i.sides[me];
-      i.diff = o.diff; i.type = o.type; i.ach = o.ach; i.achText = o.achText; i.achSure = o.achSure; i.crop = o.crop;
+      i.diff = o.diff; i.type = o.type; i.ach = o.ach; i.achText = o.achText; i.achSure = o.achSure; i.crop = o.crop; i.res = o.res || null;
       const song = songOf(s), sh = song ? MaiSongs.sheet(song, i.type, i.diff) : null;
       i.level = sh ? sh.level : null;
     }
@@ -451,10 +490,10 @@
   const alignJobs = new Map();
   function queueAudio(s) {
     if (!songOf(s) || (s.audio && s.audio.mine)) return;
-    s.audio = { state: 'find', msg: '找原曲中…', nudge: (s.audio && s.audio.nudge) || 0 };
+    s.audio = { state: 'find', msg: '找原曲中…', nudge: 0 };
     // (the library asked at once: the server starts fetching the song's sound — slow the first time — while the songs
     // before it are lined up)
-    s.audio.lib = MaiSongs.library(songOf(s), s.info && s.info.type).catch(() => []);
+    s.audio.lib = MaiSongs.library(songOf(s), s.info && s.info.type).catch(() => Object.assign([], { failed: true }));
     if (!audioWait.includes(s)) audioWait.push(s);
     pumpAudio();
   }
@@ -485,7 +524,8 @@
   function trimRetry(s) {
     const a = s.audio;
     if (!s.flags.includes('retry') || s.lock.s || s.trimmed || !a || a.state !== 'ok' || !a.al || !s.play || s.play.cut == null) return;
-    const at = a.al.offset + (a.nudge || 0) - 6;
+    // (6 s before the song — with the library's copy, from just before where its jingle would start)
+    const at = a.al.offset + (a.nudge || 0) - (a.src && a.src.kind === 'lib' ? 6.8 : 6);
     if (at <= s.start + 20 || at >= s.end - 30) return;
     s.trimmed = { start: s.start, cut: s.play.cut };
     s.start = at; s.play = { ...s.play, cut: at + 3 };
@@ -535,7 +575,7 @@
     // (not lined up — a recording too noisy: the first one that came stays, to be placed by hand)
     if (keep) { Object.assign(a, { state: 'none', msg: '自動對不上，可以手動對齊', src: keep.c, blob: keep.blob, al: keep.al, pk: keep.pk }); return; }
     // (none came at all: why, so it isn't taken for a timing problem — and the user's own file still works)
-    Object.assign(a, { state: 'error', msg: `${lib.length ? '' : '曲庫沒有這首，'}${failed || '原曲下載不了'}` });
+    Object.assign(a, { state: 'error', msg: `${lib.length ? '' : lib.failed ? '曲庫沒有回應，' : '曲庫沒有這首，'}${failed || '原曲下載不了'}` });
   }
   // a server's answer, short enough for the row
   const shortErr = (e) => { const m = String((e && e.message) || ''); return /擋住/.test(m) ? 'YouTube 暫時擋住了伺服器' : /^\d+$/.test(m) || !m ? '原曲下載不了' : m; };
@@ -617,7 +657,9 @@
     if (!au) return 0.1;
     let s = 0, n = 0;
     for (let m = Math.max(0, Math.floor(a * au.hz)); m < Math.min(au.n, Math.ceil(b * au.hz)); m++) { s += 10 ** (au.rms[m] / 10); n++; }
-    return n ? Math.sqrt(s / n) : 0.1;
+    // (a silent track says nothing of how loud the game was: as if unknown)
+    const r = n ? Math.sqrt(s / n) : 0;
+    return r > 0.005 ? r : 0.1;
   }
 
   // thumbnails: pages of 32 × 32 in canvases, drawn from by the strips, the list and the outputs
@@ -650,7 +692,7 @@
   }
   function drawThumb(cv, rec, t) {
     const g = cv.getContext('2d'), a = thumbAt(rec, sampleAt(rec, t));
-    g.fillStyle = '#dfe3ea'; g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = '#191919'; g.fillRect(0, 0, cv.width, cv.height);
     if (!a) return;
     const k = Math.max(cv.width / a[3], cv.height / a[4]), w = a[3] * k, h = a[4] * k;
     g.drawImage(a[0], a[1], a[2], a[3], a[4], (cv.width - w) / 2, (cv.height - h) / 2, w, h);
@@ -687,9 +729,9 @@
     }));
     const busy = S.recs.filter((r) => r.status === 'run' || r.status === 'wait' || r.status === 'fetch').length, songs = S.recs.reduce((a, r) => a + (r.status === 'ready' ? songsOf(r).length : 0), 0);
     const link = !!(ytForm && !ytForm.hidden && ytUrl.value.trim()) && !S.running;
-    $('#note1').textContent = !n ? (link ? '按右邊的按鈕開始下載' : '還沒有加入影片。') : link ? '按右邊的按鈕下載這個網址' : busy ? `分析中…（${n} 支）` : `${n} 支・找到 ${songs} 首歌`;
+    $('#note1').textContent = link ? '按右下角的按鈕下載這個網址' : !n ? '' : busy ? `分析中（${n} 支）` : `${n} 支・${songs} 首歌`;
     $('#next1').disabled = !link && !allowed(2);
-    setText($('#next1'), link ? '下一步：下載並分析 →' : busy && !allowed(2) ? '分析中…' : '下一步：檢查每首歌 →');
+    setText($('#next1'), link ? '下載並分析' : busy && !allowed(2) ? '分析中…' : '下一步：編輯');
   }
   // cheap update while analysing: the number and the bar
   function tick1(rec) {
@@ -727,7 +769,6 @@
     stopAt = null; // (看開頭 / 看結尾 of the song before: playing on from this one's start instead)
     if (song.rec !== S.cur) { S.cur = song.rec; loadMonitor(song.rec); }
     S.sel = song.id;
-    if (cardFor && cardFor !== song) closeCard();
     recenter(song);
     seek(at != null ? at : song.start);
     renderEdit();
@@ -742,25 +783,22 @@
     // the recordings, when there are several
     const ready = S.recs.filter((r) => r.status === 'ready');
     $('#recs').replaceChildren(...(ready.length > 1 ? ready.map((r) => el('button', { type: 'button', class: `rec-tab${r === rec ? ' on' : ''}`, title: r.name, onclick: () => pickRec(r) },
-      el('span', { text: r.name }), el('b', { text: `${songsOf(r).length} 首` }))) : []));
-    setText($('#songsTitle'), songs.length ? `找到 ${songs.length} 首` : '沒有找到歌');
+      el('span', { text: r.name }), el('b', { text: String(songsOf(r).length) }))) : []));
     renderDuo(rec);
     const reading = rec && (rec.recog === 'run' || rec.recog === 'wait'), finding = songs.some((s) => s.audio && /find|fetch|align/.test(s.audio.state));
-    setText($('#songsSub'), reading ? `辨識歌名中 ${Math.round((rec.recogP || 0) * 100)}%` : finding ? '正在找原曲…' : rec && rec.ruled ? '已照你上次的習慣調整' : rec && songs.some((s) => !s.sure) ? '灰色的不太確定，請看一下' : '');
-    // (not while a song's name is being typed: what's read arrives any time, and would take the typing with it)
-    const typing = document.activeElement && document.activeElement.classList.contains('song-name') && $('#slist').contains(document.activeElement);
-    if (!typing) $('#slist').replaceChildren(...(songs.length ? songs.map((s) => songRow(s)) : [el('li', { class: 'slist-empty', text: rec && rec.f && !rec.f.video && !rec.f.audio ? '這支影片讀不到畫面和聲音' : '沒有自動找到。播到歌開始的地方，按「＋ 在播放位置加一首」' })]));
+    setText($('#songsSub'), reading ? `辨識中 ${Math.round((rec.recogP || 0) * 100)}%` : finding ? '找原曲中…' : rec && rec.ruled ? '已照上次的習慣調整' : songs.some((s) => !s.sure) ? '有不確定的' : songs.length ? `${songs.length} 首` : '');
+    $('#slist').replaceChildren(...(songs.length ? songs.map((s) => songRow(s)) : [el('li', { class: 'slist-empty', text: rec && rec.f && !rec.f.video && !rec.f.audio ? '這支影片讀不到畫面和聲音' : '沒有自動找到歌。播到歌開始的地方，按下面的「在播放位置加一首」' })]));
     const on = chosen();
-    $('#note2').replaceChildren(...(on.length ? ['勾選 ', el('b', { text: `${on.length} 首` }), `・共 ${fmtDur(on.reduce((a, s) => a + s.end - s.start, 0))}`] : ['還沒有勾選要匯出的歌']));
+    $('#note2').replaceChildren(...(on.length ? ['已選 ', el('b', { text: `${on.length} 首` }), `・共 ${fmtDur(on.reduce((a, s) => a + s.end - s.start, 0))}`] : ['還沒有選要匯出的歌']));
     $('#next2').disabled = !on.length;
-    setText($('#next2'), on.length ? `下一步：匯出 ${on.length} 首 →` : '下一步：匯出 →');
     for (const b of [$('#seeStart'), $('#seeEnd'), $('#setIn'), $('#setOut')]) b.disabled = !sel;
     $('#edges').classList.toggle('none', !sel);
     renderRule();
+    renderBtm();
     drawAll();
     renderPreviewBtn();
-    // (the open card follows what's read or found — not while something in it is being typed)
-    if (cardFor && !card.hidden && !TL.drag && !(card.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName))) renderCard();
+    renderCard();
+    cuePump();
   }
   // two players (two cabinets side by side, both read): which one is the user, or not two players after all
   function renderDuo(rec) {
@@ -769,7 +807,7 @@
     if (!d) return;
     const side = (me, text) => el('button', { type: 'button', class: d.on && d.me === me ? 'on' : '', role: 'radio', 'aria-checked': String(d.on && d.me === me), text,
       onclick: () => { d.on = true; setMe(rec, me); renderEdit(); } });
-    bar.replaceChildren(el('span', { class: 'duo-label', text: d.on ? '雙人：我在' : '兩台機台都在打' }),
+    bar.replaceChildren(el('span', { class: 'duo-label', text: d.on ? '雙人：我在' : '兩台都在打：我在' }),
       el('div', { class: 'seg', role: 'radiogroup', 'aria-label': '我在哪一台' }, side(0, '左邊'), side(1, '右邊')),
       el('button', { type: 'button', class: 'link-btn', text: d.on ? '不是雙人' : '', hidden: !d.on, onclick: () => { d.on = false; renderEdit(); } }));
   }
@@ -781,14 +819,22 @@
     drawThumb(cv, s.rec, listThumb(s));
     return cv;
   }
-  // what was read: the difficulty and level, the achievement (a line of their own: never cut)
+  // what was read: the difficulty and level, the achievement
   function songFacts(s) {
     const i = s.info, out = [], d = i && i.diff && window.MaiSongs ? MaiSongs.DIFF[i.diff] : null;
-    if (d) out.push(el('b', { class: `diff d-${i.diff}`, text: `${d.short}${i.level ? ` ${i.level}` : ''}` }));
+    // (the difficulty's name goes when the list is narrow: its colour says it, and the achievement needs the room)
+    if (d) out.push(i.level ? el('b', { class: `diff d-${i.diff}`, title: d.label }, el('i', { class: 'dn', text: `${d.short} ` }), i.level) : el('b', { class: `diff d-${i.diff}`, text: d.short }));
     if (i && i.ach != null) out.push(el('span', { class: `ach${i.achSure || i.hand ? '' : ' unsure'}`, text: `${i.ach.toFixed(4)}%` }));
     // (two players: the other one's, quieter)
     const o = rival(s);
     if (o && o.ach != null) out.push(el('span', { class: `ach vs${o.achSure || o.hand ? '' : ' unsure'}`, title: '另一位玩家', text: `vs ${o.ach.toFixed(4)}%` }));
+    return out;
+  }
+  // what the result's judgments say of the play: ALL PERFECT or FULL COMBO, a new record
+  function marksOf(s) {
+    const r = s.info && s.info.res, m = markOf(s), out = [];
+    if (m) out.push(el('b', { class: `mark m-${m}`, title: m === 'ap' ? 'ALL PERFECT' : 'FULL COMBO', text: m === 'ap' ? 'AP' : 'FC' }));
+    if (r && r.newRecord) out.push(el('b', { class: 'mark m-new', title: 'NEW RECORD', text: 'NEW' }));
     return out;
   }
   // whether the clean audio is there
@@ -796,182 +842,297 @@
     const a = s.audio;
     if (!a) return null;
     const busy = a.state === 'find' || a.state === 'fetch' || a.state === 'align';
-    return el('span', { class: `au au-${busy ? 'busy' : a.state}`, title: a.state === 'ok' ? `原曲：${a.src ? a.src.title : ''}` : a.msg || '', text: a.state === 'ok' ? '♪原曲' : busy ? '♪…' : '♪無' });
+    return el('span', { class: `au au-${busy ? 'busy' : a.state}`, title: a.state === 'ok' ? `原曲：${a.src ? a.src.title : ''}` : busy ? '找原曲中' : a.msg || '沒有原曲', text: busy ? '…' : '♪' });
   }
-  // the pencil that opens a song's card
+  // (a phone: the pencil that opens the inspector over the page)
   function editBtn(s) {
-    const b = el('button', { type: 'button', class: 'icon-btn card-btn', 'aria-label': `第 ${numberOf(s)} 首的歌曲資訊`, title: '歌曲、難度、達成率、原曲、對時', onclick: () => openCard(s) });
+    const b = el('button', { type: 'button', class: 'icon-btn card-btn', 'aria-label': `第 ${numberOf(s)} 首的歌曲資訊`, title: '歌曲、成績、原曲', onclick: () => openCard(s) });
     b.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
     return b;
   }
+  // what a song's row warns of (the first that applies; all of them are in the inspector's 檢查)
+  function flagOf(s) {
+    const i = s.info;
+    return !s.sure ? '可能是一首歌？' : s.flags.includes('cut-start') ? '開頭被切到' : s.flags.includes('cut-end') ? '結尾被切到'
+      : s.flags.includes('short') ? '可能中途跳過' : s.trimmed ? '重來過：從最後一次開始' : s.flags.includes('retry') ? '可能重來過' : s.flags.includes('long') ? '長曲？還是兩首'
+        : i && i.sid != null && !i.sure && !i.hand ? '歌名不太確定' : i && i.ach != null && !i.achSure && !i.hand ? '達成率不太確定' : '';
+  }
   function songRow(s) {
-    const cv = songPic(s);
-    const unsureSong = s.info && s.info.sid != null && !s.info.sure && !s.info.hand;
-    const flag = !s.sure ? '可能是一首歌？' : s.flags.includes('cut-start') ? '開頭被切到' : s.flags.includes('cut-end') ? '結尾被切到'
-      : s.flags.includes('short') ? '可能中途跳過' : s.trimmed ? '中途重來過：從最後一次開始（開頭可以拖回去）' : s.flags.includes('retry') ? '中途重來過？可以把開頭拖到最後一次' : s.flags.includes('long') ? '長曲？還是兩首'
-        : unsureSong ? '歌名不太確定，點 ✎ 確認' : s.info && s.info.ach != null && !s.info.achSure && !s.info.hand ? '達成率不太確定，點 ✎ 確認' : '';
-    const name = el('input', { class: 'song-name', type: 'text', value: s.name, placeholder: `第 ${numberOf(s)} 首`, 'aria-label': `第 ${numberOf(s)} 首的名稱（檔名用）`, maxlength: '80', spellcheck: 'false' });
-    name.addEventListener('input', () => { s.name = name.value; if (s.info) s.info.autoName = false; });
+    const n = numberOf(s), flag = flagOf(s);
+    const box = el('input', { type: 'checkbox', 'aria-label': `匯出第 ${n} 首`, title: '匯出這首' });
+    box.checked = s.on;
+    box.addEventListener('change', () => { s.on = box.checked; if (s.on) s.sure = true; renderEdit(); focusRow(s); });
+    return el('li', { class: `song${s.id === S.sel ? ' sel' : ''}${s.on ? '' : ' off'}`, 'data-id': s.id, onclick: (e) => { if (!e.target.closest('input, button')) pickSong(s); } },
+      box, songPic(s),
+      el('span', { class: 'song-text' },
+        el('span', { class: 'song-line' }, el('span', { class: 'song-no', text: String(n) }), el('span', { class: 'song-title', text: titleOf(s) })),
+        el('span', { class: 'song-sub' }, ...songFacts(s), ...marksOf(s), el('span', { class: 'song-time', text: fmtDur(s.end - s.start) })),
+        flag ? el('span', { class: 'song-flag', text: flag }) : null),
+      el('span', { class: 'song-side' }, songAudio(s), editBtn(s),
+        el('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除第 ${n} 首`, title: '刪除', text: '×', onclick: () => removeSong(s) })));
+  }
+
+  // ---------- the inspector: the selected song — which one, its score, its clean audio, the game's sounds, what's sure ----------
+  const card = $('#songCard');
+  let cardFor = null, cardSig = '';
+  // (a phone: the inspector lies over the page, opened from a row's pencil)
+  function openCard(s) {
+    if (S.sel !== s.id) pickSong(s);
+    card.classList.add('open');
+    renderCard(true);
+    const q = $('.sc-search', card);
+    if (q && !(s.info && s.info.sid != null) && !ON_PHONE.matches) q.focus({ preventScroll: true });
+  }
+  function closeCard() { card.classList.remove('open'); }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && card.classList.contains('open') && !e.isComposing) { e.preventDefault(); closeCard(); } });
+  const fmtMs = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 1000).toFixed(0)} ms`;
+  const JUDGE = [['cp', 'CRITICAL', 'cp'], ['p', 'PERFECT', 'p'], ['great', 'GREAT', 'gr'], ['good', 'GOOD', 'gd'], ['miss', 'MISS', 'm']];
+  // what's sure of a song and what isn't, in words: [{ cls: 'ok' | 'bad' | '', text }]
+  function checksOf(s) {
+    const i = s.info || {}, a = s.audio, r = i.res, out = [], add = (cls, text) => out.push({ cls, text }), song = songOf(s);
+    if (!s.sure) add('bad', '不確定這一段是不是一首歌（勾選就算是）');
+    if (s.flags.includes('cut-start')) add('bad', '開頭被切到：錄影從歌的中間開始');
+    if (s.flags.includes('cut-end')) add('bad', '結尾被切到：錄影在結算之前就停了');
+    if (s.flags.includes('short')) add('bad', '比一般的歌短，可能中途跳過');
+    if (s.trimmed) add('', '中途重來過：從最後一次開始（開頭可以拖回去）');
+    else if (s.flags.includes('retry')) add('bad', '可能中途重來過：可以把開頭拖到最後一次');
+    if (s.flags.includes('long')) add('bad', '比一般的歌長：長曲，或是兩首連在一起');
+    if (window.MaiSongs) {
+      const reading = s.rec.recog === 'run' || s.rec.recog === 'wait';
+      if (!song) add(reading ? '' : 'bad', reading ? '歌曲：辨識中' : i.screen === false ? '歌曲：看不到遊戲畫面，要自己選' : '歌曲：還不知道是哪首');
+      else add(i.songHand || i.sure ? 'ok' : 'bad', i.songHand ? '歌曲：自己選的' : i.sure ? (i.byNotes ? '歌曲：封面和音符數都相符' : '歌曲：封面相符') : '歌曲：封面不太像，請確認');
+      if (i.ach == null) { if (!reading) add('', '達成率：沒有讀到（沒打完，或結算被擋住）'); }
+      else add(i.achSure ? 'ok' : 'bad', i.achHand ? '達成率：自己填的' : i.achSure ? '達成率：結算畫面前後讀到的一致' : '達成率：讀得不太確定，請對一下畫面');
+    }
+    for (const c of resChecks(s)) out.push(c);
+    if (a) {
+      const busy = a.state === 'find' || a.state === 'fetch' || a.state === 'align';
+      if (busy) add('', '原曲：準備中');
+      else if (a.state === 'ok') add(a.al && a.al.manual ? '' : 'ok', a.al && a.al.manual ? '原曲：手動對齊的，建議試聽' : `原曲：已和錄影對齊${a.src && a.src.kind === 'lib' ? '（遊戲的音檔）' : ''}`);
+      else add('bad', `原曲：${a.msg || '沒有'}`);
+    }
+    return out;
+  }
+  // (the judgments' own sums: each one right says the numbers were read right)
+  // the result screen checked against itself and against the chart: its judgments add up to the chart's notes, they
+  // make the でらっくスコア, the chart chosen has that many notes, NEW RECORD goes with a MY BEST below the achievement,
+  // the track numbers go up one by one
+  function resChecks(s) {
+    const i = s.info || {}, r = i.res, c = r && r.checks, out = [], add = (cls, text) => out.push({ cls, text });
+    if (!r || !c) return out;
+    if (!r.counts) { if (r.total || r.dx != null) add('', '判定：字太小或被擋住，沒有讀出來'); }
+    else {
+      if (c.sum != null) add(c.sum ? 'ok' : 'bad', c.sum ? `判定：五種加起來是總音符數（${r.total}）` : '判定：五種加起來不是總音符數，可能讀錯');
+      if (c.dx != null) add(c.dx ? 'ok' : 'bad', c.dx ? 'DX 分數：和判定算出來的一樣' : 'DX 分數：和判定算出來的不一樣');
+      if (!r.sure && c.sum !== false && c.dx !== false) add('bad', '判定：讀得不太確定，請對一下畫面');
+    }
+    const song = songOf(s), sh = song && i.diff ? MaiSongs.sheet(song, i.type, i.diff) : null, notes = notesOf(r);
+    if (notes && sh && sh.notes) add(sh.notes === notes ? 'ok' : 'bad', sh.notes === notes ? `譜面：音符數和這個譜面一樣（${notes}）` : `譜面：畫面上是 ${notes} 個音符，這個譜面有 ${sh.notes} 個，歌曲或難度可能不對`);
+    if (i.ach != null && r.best != null && r.newRecord != null) {
+      const fits = r.newRecord === (i.ach > r.best);
+      add(fits ? 'ok' : 'bad', fits ? (r.newRecord ? `新紀錄：比 MY BEST（${r.best.toFixed(4)}%）高` : `MY BEST（${r.best.toFixed(4)}%）：這次沒有超過`) : 'MY BEST 和 NEW RECORD 對不上，其中一個可能讀錯');
+    }
+    if (markOf(s) === 'ap' && i.ach != null && i.ach < 100) add('bad', '判定是 ALL PERFECT，達成率卻不到 100%');
+    const list = songsOf(s.rec), k = list.indexOf(s), prev = k > 0 ? list[k - 1] : null, tp = prev && prev.info && prev.info.res && prev.info.res.track;
+    if (r.track && tp && r.track > tp + 1) add('bad', `TRACK ${tp} 之後是 TRACK ${r.track}：中間可能漏了一首`);
+    return out;
+  }
+  function renderCard(fresh) {
+    const s = selSong();
+    if (!s) {
+      if (cardFor || !card.firstChild) card.replaceChildren(el('div', { class: 'ihead' }, el('b', { text: '歌曲資訊' })), el('p', { class: 'insp-empty', text: '選一首歌，這裡看它的歌名、成績、原曲和遊戲音效' }));
+      cardFor = null; cardSig = ''; closeCard();
+      return;
+    }
+    const n = numberOf(s), song = songOf(s), i = s.info || {}, a = s.audio, HAS = !!window.MaiSongs, r = i.res || null;
+    const range = `${fmtTc(s.start)} – ${fmtTc(s.end)}`, plan = S.out.sfx === false ? [] : cuePlan(s, sfxGot), d = s.cue && s.cue.d;
+    // (drawn again only when something it shows has changed — a button replaced under the pointer loses its click —
+    // and not while something in it is being typed, or the timing dragged)
+    const sig = JSON.stringify([n, s.name, s.sure, s.flags, s.trimmed, { ...i, crop: !!i.crop, jk: 0, sides: i.sides ? i.sides.map((x) => ({ ...x, crop: 0 })) : 0 }, s.rec.duo ? [s.rec.duo.on, s.rec.duo.me] : 0, s.rec.recog,
+      a ? [a.state, a.msg, a.src && a.src.title, a.src && a.src.channel, a.cands ? a.cands.length : 0, !!a.pk, !!a.blob, a.al && a.al.manual] : 0, S.out.sfx, S.sfxOk, !!sfxGot, s.jg, s.cueFail, !!d, jingleOf(s.rec), plan]);
+    const at = document.activeElement, typing = card.contains(at) && /^(INPUT|SELECT)$/.test(at.tagName);
+    if (cardFor === s && !fresh && (sig === cardSig || typing || TL.drag)) { const sub = $('.ihead-sub', card); if (sub) setText(sub, range); return; }
+    const body0 = $('.ibody', card), top = body0 && cardFor === s ? body0.scrollTop : 0;
+    const old = $('.sc-search', card), typed = !fresh && cardFor === s && old ? old.value : '';
+    cardFor = s; cardSig = sig;
+    const sec = (title, note, ...kids) => el('section', { class: 'isec' }, el('h3', {}, title, note ? el('span', { class: 'h-note', text: note }) : null), ...kids);
+    const row = (label, ...kids) => el('div', { class: 'irow' }, el('span', { class: 'il', text: label }), el('div', { class: 'iv' }, ...kids));
+    const note = (label, text, cls) => el('div', { class: 'irow t' }, el('span', { class: 'il', text: label }), el('span', { class: `inote${cls ? ` ${cls}` : ''}`, text, title: text }));
+    const pick = (label, value, opts, set, off) => {
+      const sel = el('select', { 'aria-label': label, disabled: off }, ...opts.map(([v, text]) => el('option', { value: v, text })));
+      sel.value = value || '';
+      sel.addEventListener('change', () => { set(sel.value); sel.blur(); soon(); });
+      return sel;
+    };
+    const achField = (value, label, set) => {
+      const f = el('input', { class: 'sc-ach', type: 'text', inputmode: 'decimal', value: value != null ? value.toFixed(4) : '', placeholder: '99.5000', 'aria-label': label, maxlength: '8' });
+      f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) f.blur(); });
+      f.addEventListener('change', () => { const v = parseFloat(f.value.replace(/[^\d.]/g, '')); set(v >= 0 && v <= 101 ? Math.round(v * 1e4) / 1e4 : null); soon(); });
+      return f;
+    };
+
+    // ---- 歌曲: the one read, a search to change it, its chart, the file's name
+    const results = el('ol', { class: 'sc-results', 'aria-label': '搜尋結果', hidden: true });
+    const q = el('input', { class: 'sc-search', type: 'search', placeholder: song ? '換一首：搜尋歌名或歌手' : '搜尋歌名或歌手', value: typed, 'aria-label': '搜尋歌名或歌手', spellcheck: 'false' });
+    const fill = () => {
+      const word = q.value.trim(), list = word ? MaiSongs.search(word, 6) : [];
+      results.replaceChildren(...(list.length ? list.map((x) => el('li', {},
+        el('button', { type: 'button', class: 'sc-hit', onclick: () => { setSong(s, x, { hand: true, diff: i.diff, type: i.type }); s.info.songHand = true; renderCard(true); soon(); } },
+          el('img', { src: MaiSongs.jacketUrl(x), alt: '', width: 30, height: 30, loading: 'lazy' }),
+          el('span', {}, el('b', { text: x.t }), el('small', { text: x.a }))))) : [el('li', { class: 'sc-none', text: '找不到這首' })]));
+      results.hidden = !word;
+    };
+    q.addEventListener('input', fill);
+    q.addEventListener('focus', fill);
+    q.addEventListener('blur', () => { results.hidden = true; });
+    q.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) { const b = $('.sc-hit', results); if (b) b.click(); } else if (e.key === 'Escape') q.blur(); });
+    // (a press on a result keeps the box's focus: the list would be gone before the click)
+    results.addEventListener('mousedown', (e) => e.preventDefault());
+    const now = song ? el('div', { class: 'sc-now' },
+      el('img', { src: MaiSongs.jacketUrl(song), alt: '', width: 44, height: 44 }),
+      el('span', {}, el('b', { text: song.t, title: song.t }), el('small', { text: song.a }),
+        !i.sure && !i.hand ? el('em', {}, '不太確定 ', el('button', { type: 'button', class: 'link-btn', text: '是這首', onclick: () => { Object.assign(s.info, { sure: true, hand: true }); soon(); } })) : null))
+      : el('div', { class: 'sc-now none', text: i.screen === false ? '看不到遊戲畫面，請搜尋這首歌' : s.rec.recog === 'run' || s.rec.recog === 'wait' ? '辨識中…' : '還不知道是哪首，請搜尋' });
+    const sheets = song ? song.s.map(([t, df, level]) => ({ t, d: df, level })) : [];
+    const types = [...new Set(sheets.map((x) => x.t).filter((t) => t !== 'utage'))];
+    const levelOf = (df) => { const x = sheets.find((y) => y.d === df && (!i.type || y.t === i.type)) || sheets.find((y) => y.d === df); return x ? ` ${x.level}` : ''; };
+    const diffSel = HAS ? pick('難度', i.diff, [...(i.diff ? [] : [['', '難度？']]), ...MaiSongs.ORDER.filter((df) => !song || sheets.some((x) => x.d === df)).map((df) => [df, `${MaiSongs.DIFF[df].label}${levelOf(df)}`])],
+      (v) => setSong(s, song, { diff: v || null, type: i.type, hand: true })) : null;
+    const typeSel = types.length > 1 ? pick('譜面種類', i.type, types.map((t) => [t, t === 'dx' ? 'でらっくす' : 'スタンダード']), (v) => setSong(s, song, { diff: i.diff, type: v, hand: true })) : null;
+    const name = el('input', { class: 'song-name', type: 'text', value: s.name, placeholder: `第 ${n} 首`, 'aria-label': '檔名', maxlength: '80', spellcheck: 'false' });
+    name.addEventListener('input', () => {
+      s.name = name.value; if (s.info) s.info.autoName = false;
+      const t = $(`.song[data-id="${s.id}"] .song-title`); if (t) setText(t, titleOf(s));
+    });
     name.addEventListener('blur', () => soon());
     name.addEventListener('keydown', (e) => {
       // (not the Enter / Escape that picks or drops a 注音 candidate)
       if (!e.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === 'Escape')) name.blur();
       e.stopPropagation();
     });
-    const box = el('input', { type: 'checkbox', 'aria-label': `匯出第 ${numberOf(s)} 首` });
-    box.checked = s.on;
-    box.addEventListener('change', () => { s.on = box.checked; if (s.on) s.sure = true; renderEdit(); focusRow(s); });
-    const facts = songFacts(s);
-    return el('li', { class: `song${s.id === S.sel ? ' sel' : ''}${s.on ? '' : ' off'}`, 'data-id': s.id, onclick: (e) => { if (!e.target.closest('input, button')) pickSong(s); } },
-      box, cv,
-      el('span', { class: 'song-text' }, name,
-        facts.length ? el('span', { class: 'song-sub' }, ...facts) : null,
-        el('span', { class: 'song-meta' }, songAudio(s), el('span', { class: 'song-time' }, el('b', { text: fmtDur(s.end - s.start) }), `・${fmtDur(s.start)}`)),
-        flag ? el('span', { class: 'song-flag', text: flag }) : null),
-      el('span', { class: 'song-btns' },
-        window.MaiSongs && onServer ? editBtn(s) : null,
-        el('button', { type: 'button', class: 'icon-btn', 'aria-label': `刪除第 ${numberOf(s)} 首`, title: '刪除', text: '×', onclick: () => removeSong(s) })));
-  }
+    const secSong = sec('歌曲', null, HAS ? now : null, HAS ? el('div', { class: 'sc-find' }, q, results) : null,
+      HAS ? el('div', { class: `irow${typeSel ? ' two' : ''}` }, el('span', { class: 'il', text: '譜面' }), diffSel, typeSel) : null,
+      row('檔名', name));
 
-  // ---------- a song's card: which song, difficulty, achievement, its clean audio and timing ----------
-  const card = $('#songCard');
-  let cardFor = null;
-  function openCard(s) {
-    cardFor = s;
-    if (S.sel !== s.id) pickSong(s);
-    renderCard(true);
-    card.hidden = false;
-    const q = $('.sc-search', card);
-    if (q && !(s.info && s.info.sid != null)) q.focus({ preventScroll: true });
-  }
-  function closeCard() { card.hidden = true; cardFor = null; stopPreview(); tlPanel.hidden = true; card.style.maxHeight = ''; }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !card.hidden && !e.isComposing) { e.preventDefault(); closeCard(); } });
-  function renderCard(fresh) {
-    const s = cardFor;
-    if (!s || !S.songs.includes(s)) { closeCard(); return; }
-    // (the search box keeps what's being typed when the card is drawn again)
-    const old = $('.sc-search', card), typed = !fresh && old ? old.value : '';
-    const song = songOf(s), i = s.info || {}, a = s.audio;
-    const results = el('ol', { class: 'sc-results', 'aria-label': '搜尋結果' });
-    const q = el('input', { class: 'sc-search', type: 'search', placeholder: '搜尋歌名或歌手', value: typed, 'aria-label': '搜尋歌名或歌手', spellcheck: 'false' });
-    const fill = () => {
-      const list = q.value.trim() ? MaiSongs.search(q.value, 6) : [];
-      results.replaceChildren(...list.map((x) => el('li', {},
-        el('button', { type: 'button', class: 'sc-hit', onclick: () => { setSong(s, x, { hand: true, diff: i.diff, type: i.type }); q.value = ''; renderCard(true); soon(); } },
-          el('img', { src: MaiSongs.jacketUrl(x), alt: '', width: 36, height: 36, loading: 'lazy' }),
-          el('span', {}, el('b', { text: x.t }), el('small', { text: x.a }))))));
-      results.hidden = !list.length;
-    };
-    q.addEventListener('input', fill);
-    q.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) { const b = $('.sc-hit', results); if (b) b.click(); } });
-    // the song now
-    const now = song ? el('div', { class: 'sc-now' },
-      el('img', { src: MaiSongs.jacketUrl(song), alt: '', width: 56, height: 56 }),
-      el('span', {}, el('b', { text: song.t }), el('small', { text: song.a }), !i.sure && !i.hand ? el('em', { text: '不太確定，請確認是這首' }) : null))
-      : el('div', { class: 'sc-now none', text: i.screen === false ? '看不到遊戲畫面，請搜尋這首歌' : '還不知道是哪首，請搜尋' });
-    // difficulty and chart type (only what the song has)
-    const sheets = song ? song.s.map(([t, d, level]) => ({ t, d, level })) : [];
-    const diffs = el('div', { class: 'seg sc-diff', role: 'radiogroup', 'aria-label': '難度' }, ...MaiSongs.ORDER.map((d) => {
-      const has = !song || sheets.some((x) => x.d === d);
-      const b = el('button', { type: 'button', class: `d-${d}${i.diff === d ? ' on' : ''}`, role: 'radio', 'aria-checked': String(i.diff === d), disabled: !has, text: MaiSongs.DIFF[d].short, onclick: () => { setSong(s, song, { diff: d, type: i.type, hand: true }); renderCard(); soon(); } });
-      return b;
-    }));
-    const types = [...new Set(sheets.map((x) => x.t).filter((t) => t !== 'utage'))];
-    const typeSeg = types.length > 1 ? el('div', { class: 'seg sc-type', role: 'radiogroup', 'aria-label': '譜面' }, ...types.map((t) => el('button', { type: 'button', class: i.type === t ? 'on' : '', role: 'radio', 'aria-checked': String(i.type === t), text: t === 'dx' ? 'でらっくす' : 'スタンダード', onclick: () => { setSong(s, song, { diff: i.diff, type: t, hand: true }); renderCard(); soon(); } }))) : null;
-    // the achievement, and the number as the screen showed it
-    const ach = el('input', { class: 'sc-ach', type: 'text', inputmode: 'decimal', value: i.ach != null ? i.ach.toFixed(4) : '', placeholder: '例如 99.5000', 'aria-label': '達成率', maxlength: '8' });
-    ach.addEventListener('keydown', (e) => e.stopPropagation());
-    ach.addEventListener('change', () => {
-      const v = parseFloat(ach.value.replace(/[^\d.]/g, ''));
-      s.info = { ...(s.info || {}), ach: v >= 0 && v <= 101 ? Math.round(v * 1e4) / 1e4 : null, achSure: true, hand: true };
-      ach.value = s.info.ach != null ? s.info.ach.toFixed(4) : '';
-      soon();
-    });
-    const crop = i.crop ? (() => { const c = el('canvas', { class: 'sc-crop', width: i.crop.width, height: i.crop.height, title: '結算畫面上的數字' }); c.getContext('2d').drawImage(i.crop, 0, 0); return c; })() : null;
-    // (two players: the other one's difficulty and achievement, fixed here too)
+    // ---- 成績: the achievement (and the number as the screen showed it), the judgments, the other player's
+    const ach = achField(i.ach, '達成率', (v) => { s.info = { ...(s.info || {}), ach: v, achSure: true, hand: true, achHand: true }; });
     const other = rival(s) ? i.sides[1 - s.rec.duo.me] : null;
-    const otherRow = other ? (() => {
-      const od = el('select', { class: 'sc-odiff', 'aria-label': '另一位玩家的難度' }, el('option', { value: '', text: '難度？' }),
-        ...MaiSongs.ORDER.filter((d) => !song || sheets.some((x) => x.d === d)).map((d) => el('option', { value: d, text: MaiSongs.DIFF[d].label, selected: other.diff === d })));
-      od.addEventListener('change', () => { other.diff = od.value || null; other.hand = true; soon(); });
-      const oa = el('input', { class: 'sc-ach', type: 'text', inputmode: 'decimal', value: other.ach != null ? other.ach.toFixed(4) : '', placeholder: '例如 99.5000', 'aria-label': '另一位玩家的達成率', maxlength: '8' });
-      oa.addEventListener('keydown', (e) => e.stopPropagation());
-      oa.addEventListener('change', () => {
-        const v = parseFloat(oa.value.replace(/[^\d.]/g, ''));
-        Object.assign(other, { ach: v >= 0 && v <= 101 ? Math.round(v * 1e4) / 1e4 : null, achSure: true, hand: true });
-        oa.value = other.ach != null ? other.ach.toFixed(4) : '';
-        soon();
-      });
-      return el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '對手', title: `${s.rec.duo.me === 0 ? '右' : '左'}邊玩家的難度和達成率` }), od, oa, el('span', { class: 'sc-unit', text: '%' }));
-    })() : null;
-    // the clean audio
-    const busy = a && (a.state === 'find' || a.state === 'fetch' || a.state === 'align');
-    const src = a && a.state === 'ok' && a.src ? el('span', { class: 'sc-src', title: a.src.title }, el('b', { text: a.src.title }), el('small', { text: a.src.channel || '' }))
-      : el('span', { class: `sc-src muted${busy ? ' busy' : ''}`, text: a ? a.msg || (a.state === 'none' ? '沒有原曲' : '') : song ? '' : '先選好歌' });
+    const crop = i.crop ? (() => { const c = el('canvas', { class: 'sc-crop', width: i.crop.width, height: i.crop.height, title: '結算畫面上的數字' }); c.getContext('2d').drawImage(i.crop, 0, 0); return c; })() : null;
+    const unsure = i.ach != null && !i.achSure && !i.hand;
+    const jd = (x, who) => el('div', { class: `jd${x && x.counts ? (x.sure ? '' : ' unsure') : ' unread'}`, title: [who, x && x.counts && !x.sure ? '讀得不太確定' : null].filter(Boolean).join('・') || null }, ...JUDGE.map(([k, label, cls]) => el('span', { class: `j-${cls}` }, el('i', { text: label }), el('b', { text: x && x.counts && x.counts[k] != null ? String(x.counts[k]) : '–' }))));
+    const fact = (label, value) => el('span', {}, el('i', { text: label }), el('b', { text: value }));
+    const facts = r ? [r.combo != null ? fact('MAX COMBO', `${r.combo}${r.total ? ` / ${r.total}` : ''}`) : null, r.dx != null ? fact('DX 分數', `${r.dx}${r.dxMax ? ` / ${r.dxMax}` : ''}`) : null,
+      r.best != null ? fact('MY BEST', `${r.best.toFixed(4)}%`) : null, r.track ? fact('TRACK', `${r.track}${r.clear ? '・CLEAR' : ''}`) : null].filter(Boolean) : [];
+    const rank = i.ach != null && HAS ? MaiSongs.rank(i.ach) : '';
+    const secScore = sec('成績', i.ach == null ? '沒有讀到' : rank,
+      row(other ? '我的' : '達成率', ach, el('span', { class: 'sc-unit', text: '%' }), ...marksOf(s), crop),
+      unsure ? el('div', { class: 'irow t' }, el('span', { class: 'il' }), el('span', { class: 'inote warn' }, '讀得不太確定 ', el('button', { type: 'button', class: 'link-btn', text: '數字沒錯', onclick: () => { Object.assign(s.info, { achSure: true, hand: true }); soon(); } }))) : null,
+      other ? row('對手', pick('另一位玩家的難度', other.diff, [['', '難度？'], ...MaiSongs.ORDER.filter((df) => !song || sheets.some((x) => x.d === df)).map((df) => [df, MaiSongs.DIFF[df].label])], (v) => { other.diff = v || null; other.hand = true; }),
+        achField(other.ach, '另一位玩家的達成率', (v) => Object.assign(other, { ach: v, achSure: true, hand: true })), el('span', { class: 'sc-unit', text: '%' })) : null,
+      r || (other && other.res) || i.ach != null ? jd(r, other ? '我的' : null) : null,
+      other && (r || other.res) ? jd(other.res, '對手') : null,
+      facts.length ? el('div', { class: 'facts' }, ...facts) : null);
+
+    // ---- 原曲: what was found, another one (the candidates, a file, a YouTube link), its timing
+    const busy = !!a && (a.state === 'find' || a.state === 'fetch' || a.state === 'align'), ok = !!(a && a.state === 'ok');
+    const src = ok && a.src ? el('div', { class: 'sc-src', title: a.src.title }, el('b', { text: a.src.title }), el('small', { text: a.src.channel || '' }))
+      : el('div', { class: `sc-src muted${busy ? ' busy' : ''}` }, busy ? el('span', { class: 'spinner' }) : null, a ? a.msg || (busy ? '尋找中…' : '沒有原曲') : song ? '還沒有找' : '先選好是哪首歌');
     const pickFile = el('input', { type: 'file', accept: 'audio/*,video/*,.mp3,.m4a,.flac,.wav,.ogg,.opus', hidden: true });
     pickFile.addEventListener('change', () => { const f = pickFile.files[0]; if (f) useFile(s, f); pickFile.value = ''; });
-    const others = a && a.cands && a.cands.length ? el('select', { class: 'sc-pick', 'aria-label': '換一個原曲' },
-      el('option', { value: '', text: '換一個…' }), ...a.cands.map((c, k) => el('option', { value: String(k), text: `${c.title}（${c.channel}）` }))) : null;
-    if (others) others.addEventListener('change', () => { const c = a.cands[+others.value]; if (c) useSource(s, c); });
-    // a YouTube link of the user's choosing
-    const link = el('input', { class: 'sc-link', type: 'url', placeholder: '或貼 YouTube 網址', 'aria-label': '原曲的 YouTube 網址', spellcheck: 'false', autocomplete: 'off' });
+    const cands = (a && a.cands) || [];
+    const others = pick('換一個原曲', '', [['', cands.length ? `換一個（${cands.length} 個）` : '沒有其他的'], ...cands.map((c, k) => [String(k), `${c.title}（${c.channel}）`])], (v) => { if (v !== '' && cands[+v]) useSource(s, cands[+v]); }, !cands.length);
+    const link = el('input', { class: 'sc-link', type: 'url', placeholder: 'YouTube 網址，按 Enter', 'aria-label': '原曲的 YouTube 網址', spellcheck: 'false', autocomplete: 'off' });
     link.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key !== 'Enter' || e.isComposing) return;
       const m = /(?:youtu\.be\/|[?&]v=|\/(?:live|shorts|embed)\/)([\w-]{11})/.exec(link.value);
       if (!m) { toast('這不是 YouTube 影片的網址'); return; }
+      link.blur();
       useSource(s, { id: m[1], title: link.value.trim(), channel: 'YouTube', kind: 'other' });
     });
-    const off = a && a.state === 'ok' ? (a.nudge || 0) : 0;
-    const nudge = (d) => { if (!s.audio || s.audio.state !== 'ok') return; s.audio.nudge = Math.round(((s.audio.nudge || 0) + d) * 1000) / 1000; renderCard(); if (S.preview && !vid.paused) previewSync(); };
-    const ok = !!(a && a.state === 'ok');
-    // (not lined up by itself: placed by hand, then moved on the timeline)
-    const byHand = a && a.state === 'none' && a.blob && a.pk ? el('button', { type: 'button', class: 'btn small primary', text: '手動對齊', onclick: () => { placeByHand(s); renderCard(); soon(); } }) : null;
+    // (not lined up by itself: placed by hand, then moved on 對時's waveforms)
+    const byHand = a && a.state === 'none' && a.blob && a.pk;
+    const secAudio = HAS && onServer ? sec('原曲', ok ? '已對齊' : busy ? '' : '沒有', src,
+      row('來源', others, el('button', { type: 'button', class: 'btn small', text: '用我的檔案…', onclick: () => pickFile.click(), disabled: !song && !a }), pickFile),
+      row('連結', link),
+      ok ? row('對時', el('b', { class: 'sc-off', text: fmtMs(a.nudge || 0), title: '原曲比自動對準的位置晚多少（負的是早）' }),
+        el('button', { type: 'button', class: 'btn small', text: '看波形', title: '在下面的「對時」看兩邊的波形', onclick: () => { S.tab = 'sync'; renderBtm(); drawAll(); } }),
+        el('button', { type: 'button', class: 'btn small', text: '▶ 試聽', onclick: () => tryListen(s) })) : null,
+      byHand ? row('對時', el('button', { type: 'button', class: 'btn small', text: '手動對齊', onclick: () => { placeByHand(s); S.tab = 'sync'; soon(); } })) : null) : null;
+
+    // ---- 遊戲音效: what will be laid over this song, and whether the cabinet's own was heard in the recording
+    const fx = [];
+    if (!onServer || S.sfxOk === false) fx.push(el('p', { class: 'inote', text: '這裡沒有遊戲音效的檔案' }));
+    else if (S.out.sfx === false) fx.push(el('p', { class: 'inote', text: '已經在「匯出」關掉' }));
+    else if (!d || !sfxGot) fx.push(el('p', { class: 'inote', text: s.cueFail >= 2 ? '聽不出來，匯出時會再試一次' : '正在聽錄影裡的音效…' }));
+    else {
+      const of = (kind) => plan.find((c) => c.kind === kind), jg = of('jingle'), en = of('end'), bg = of('bgm'), mark = markOf(s);
+      const auto = jingleOf(s.rec), autoName = auto ? SFX.jingles.find((j) => j.k === auto).name : '不放';
+      fx.push(row('開場', pick('開場音樂', s.jg || 'auto', [['auto', `自動（${autoName}）`], ...SFX.jingles.filter((j) => sfxGot[j.file]).map((j) => [j.k, j.name]), ['off', '不放']], (v) => { s.jg = v === 'auto' ? null : v; })));
+      fx.push(note('', jg ? (jg.heard ? `錄影裡聽到了，疊在 ${fmtTc(jg.at)}` : `錄影裡沒聽到，照時間放在 ${fmtTc(jg.at)}`) : s.jg === 'off' ? '這首不放' : !s.jg && !auto ? '整支錄影都沒聽到開場音樂，不放' : s.trimmed ? '從重來的地方開始，沒有開場' : '這一段放不下（開頭留得不夠）', jg && jg.heard ? 'heard' : ''));
+      fx.push(note('結尾', en ? `${en.name}：聽到了，疊在 ${fmtTc(en.at)}` : !mark ? (r && r.counts ? '沒有（不是 FULL COMBO）' : '沒有（沒讀到判定）') : !SFX.ends.some((x) => sfxGot[x.k]) ? '這裡沒有這個音效的檔案' : `${mark === 'ap' ? 'ALL PERFECT' : 'FULL COMBO'}，但錄影裡沒聽到，不放`, en ? 'heard' : ''));
+      fx.push(note('結算', bg ? `${bg.name}：${bg.heard ? '聽到了，疊在' : '沒聽到，照時間放在'} ${fmtTc(bg.at)}` : '這一段沒有結算畫面', bg && bg.heard ? 'heard' : ''));
+    }
+    const secFx = sec('遊戲音效', onServer && S.sfxOk !== false ? SFX.name : null, ...fx);
+
+    // ---- 檢查
+    const checks = checksOf(s), bad = checks.filter((c) => c.cls === 'bad').length;
+    const reading = s.rec.recog === 'run' || s.rec.recog === 'wait';
+    const secChk = sec('檢查', bad ? `${bad} 項要看` : reading ? '辨識中' : '沒有問題', el('ul', { class: 'chk' }, ...checks.map((c) => el('li', { class: c.cls || null }, el('span', { text: c.text })))));
+
     card.replaceChildren(
-      el('div', { class: 'sc-head' }, el('b', { text: `第 ${numberOf(s)} 首` }), el('button', { type: 'button', class: 'icon-btn', 'aria-label': '關閉', text: '×', onclick: closeCard })),
-      el('div', { class: 'sc-body' },
-        el('div', { class: 'sc-row sc-song' }, now, el('div', { class: 'sc-find' }, q, results)),
-        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '難度' }), diffs, typeSeg),
-        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: other ? '我的' : '達成率', title: other ? '我的達成率' : null }), ach, el('span', { class: 'sc-unit', text: '%' }), crop),
-        otherRow,
-        el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '原曲' }), src, byHand, others),
-        el('div', { class: 'sc-row sc-linkrow' }, el('span', { class: 'sc-label' }),
-          el('button', { type: 'button', class: 'btn small ghost', text: '用我的檔案…', onclick: () => pickFile.click(), disabled: !song && !s.audio }), pickFile, link),
-        ok && !a.pk ? el('div', { class: 'sc-row' }, el('span', { class: 'sc-label', text: '對時' }), ...syncCtl(s, nudge, off)) : null,
-        ok && a.pk ? el('p', { class: 'sc-note', text: '對時在下面的時間軸' }) : null));
-    results.hidden = true;
-    if (typed) fill();
-    // the timing: on the timeline under the monitor (where the two ends' strips are) while the card is open
-    if (ok && a.pk) {
-      tlPanel.replaceChildren(el('div', { class: 'tlp-head' }, el('b', { class: 'tlp-title', text: `第 ${numberOf(s)} 首・對時` }), ...syncCtl(s, nudge, off), el('span', { class: 'tlp-gap' }), ...tlTools()), timelineFor(s));
-      tlPanel.hidden = false;
-      placeTl();
-      drawTimeline();
-    } else { tlPanel.hidden = true; card.style.maxHeight = ''; }
+      el('div', { class: 'ihead' }, el('b', { text: `第 ${n} 首` }), el('span', { class: 'ihead-sub', text: range }),
+        el('button', { type: 'button', class: 'icon-btn insp-x', 'aria-label': '關閉', text: '×', onclick: closeCard })),
+      el('div', { class: 'ibody' }, secSong, secScore, secAudio, secFx, secChk));
+    $('.ibody', card).scrollTop = top;
   }
-  // the timeline lies over the two strips and the whole recording, exactly (taking nothing from the layout)
-  function placeTl() {
-    if (tlPanel.hidden) { card.style.maxHeight = ''; return; }
-    const body = tlPanel.parentElement.getBoundingClientRect(), e = $('#edges').getBoundingClientRect(), o = $('#ov').getBoundingClientRect();
-    Object.assign(tlPanel.style, { left: `${e.left - body.left}px`, top: `${e.top - body.top}px`, width: `${e.width}px`, height: `${Math.max(90, o.bottom - e.top)}px` });
-    // (the card above it, scrolling inside when it's taller than what's left)
-    card.style.maxHeight = `${Math.max(160, e.top - body.top - 18)}px`;
+  // the clean audio's timing by 10 or 50 ms
+  function nudgeBy(s, dt) {
+    if (!s.audio || s.audio.state !== 'ok') return;
+    s.audio.nudge = Math.round(((s.audio.nudge || 0) + dt) * 1000) / 1000;
+    tlShowOff(); drawTimeline(); drawOv();
+    if (S.preview && !vid.paused) previewSync();
   }
   // −50 −10 +12 ms +10 +50 ▶ 試聽
-  const syncCtl = (s, nudge, off) => [
-    ...[-0.05, -0.01].map((d) => el('button', { type: 'button', class: 'btn small', text: `−${-d * 1000}`, 'aria-label': `提早 ${-d * 1000} 毫秒`, onclick: () => nudge(d) })),
-    el('b', { class: 'sc-off', text: fmtMs(off), title: '原曲比自動對準的位置晚多少（負的是早）' }),
-    ...[0.01, 0.05].map((d) => el('button', { type: 'button', class: 'btn small', text: `+${d * 1000}`, 'aria-label': `延後 ${d * 1000} 毫秒`, onclick: () => nudge(d) })),
-    el('button', { type: 'button', class: 'btn small primary', text: '▶ 試聽', onclick: () => tryListen(s) })];
+  const syncCtl = (s) => [
+    ...[-0.05, -0.01].map((dt) => el('button', { type: 'button', class: 'btn small', text: `−${-dt * 1000}`, 'aria-label': `提早 ${-dt * 1000} 毫秒`, onclick: () => nudgeBy(s, dt) })),
+    el('b', { class: 'sc-off', text: fmtMs(s.audio.nudge || 0), title: '原曲比自動對準的位置晚多少（負的是早）' }),
+    ...[0.01, 0.05].map((dt) => el('button', { type: 'button', class: 'btn small', text: `+${dt * 1000}`, 'aria-label': `延後 ${dt * 1000} 毫秒`, onclick: () => nudgeBy(s, dt) })),
+    el('button', { type: 'button', class: 'btn small', text: '▶ 試聽', onclick: () => tryListen(s) })];
+
+  // ---------- the bottom panel: 修剪 (the two ends' frames) or 對時 (both waveforms), over the whole recording ----------
   const tlPanel = $('#tlPanel');
-  const fmtMs = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 1000).toFixed(0)} ms`;
+  let btmKey = '';
+  function renderBtm() {
+    const s = selSong(), a = s && s.audio, sync = S.tab === 'sync', ok = !!(a && a.state === 'ok'), head = $('#btmHead');
+    for (const b of $$('.ptab[data-tab]')) { const on = (b.dataset.tab === 'sync') === sync; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    $('#edges').hidden = sync; tlPanel.hidden = !sync;
+    if (!sync) {
+      if (btmKey) { btmKey = ''; head.replaceChildren(); }
+      setText(head, s ? `${titleOf(s)}・長度 ${fmtDur(s.end - s.start)}` : '');
+      return;
+    }
+    // (its buttons made again only when what they're for has changed: a button replaced under the pointer loses its click)
+    const key = [s ? s.id : 0, a ? a.state : '', ok && a.pk ? 1 : 0, a && a.blob && a.pk ? 1 : 0].join('|');
+    if (key !== btmKey) {
+      btmKey = key;
+      const wave = ok && a.pk && a.al;
+      head.replaceChildren(...(ok ? [...syncCtl(s), ...(wave ? [el('span', { class: 'tlp-gap' }), ...tlTools()] : [])] : []));
+      const busy = a && (a.state === 'find' || a.state === 'fetch' || a.state === 'align');
+      tlPanel.replaceChildren(wave ? timelineFor(s) : el('p', { class: 'tl-none', text: !s ? '先選一首歌' : ok ? '這個原曲沒有波形可以看：用右上的按鈕一次調 10 或 50 毫秒' : busy ? '原曲準備中…'
+        : a && a.state === 'none' && a.blob && a.pk ? '這個原曲自動對不上：在「原曲」按「手動對齊」，再回來這裡拖' : '這首沒有原曲，不用對時' }));
+    }
+    tlShowOff();
+    drawTimeline();
+  }
+  for (const b of $$('.ptab[data-tab]')) b.addEventListener('click', () => { S.tab = b.dataset.tab; renderBtm(); drawAll(); });
 
   // ---------- the clean audio's timing by eye: both waveforms, the clean one dragged into place ----------
   // (Bluetooth headphones play late, and by different amounts: listening can't tell 30 ms, the waveforms can.) Two
   // lanes on the recording's time: its own sound, and the clean audio where it now plays. Drag the clean lane (or
   // ← → when the timeline has focus: 1 ms, Shift 10 ms) to move it; drag the recording's lane to look along it; the
   // wheel (a pinch) zooms, a sideways swipe moves along. View: { c: the time in the middle, span: seconds across }.
-  const TL = { el: null, cv: null, s: null, view: null, drag: null, hover: null };
+  const TL = { el: null, cv: null, s: null, al: null, view: null, drag: null, hover: null };
   // the zoom and where to look (the panel's head)
   function tlTools() {
     const btn = (text, label, run) => el('button', { type: 'button', class: 'btn small ghost', text, title: label, 'aria-label': label, onclick: run });
@@ -992,8 +1153,9 @@
       cv.addEventListener('wheel', tlWheel, { passive: false });
       cv.addEventListener('keydown', tlKey);
     }
-    if (TL.s !== s || !TL.view) TL.view = { c: firstSound(s), span: 3 };
-    TL.s = s;
+    // (another song, or another source for this one: back to its first sound)
+    if (TL.s !== s || !TL.view || TL.al !== s.audio.al) TL.view = { c: firstSound(s), span: 3 };
+    TL.s = s; TL.al = s.audio.al;
     return TL.el;
   }
   // the recording's time of the clean audio's first sound (where its waveform first gets loud)
@@ -1057,8 +1219,8 @@
     } else if (e.key === '+' || e.key === '=') { e.preventDefault(); tlZoom(0.5); }
     else if (e.key === '-' || e.key === '_') { e.preventDefault(); tlZoom(2); }
   }
-  // the card's "+12 ms" while dragging (the card itself isn't drawn again under the pointer)
-  function tlShowOff() { const b = $('.sc-off', card); if (b && TL.s && TL.s.audio) setText(b, fmtMs(TL.s.audio.nudge || 0)); }
+  // the "+12 ms" shown in the inspector and over the waveforms (neither is drawn again under the pointer)
+  function tlShowOff() { const s = selSong(); if (s && s.audio) for (const b of $$('#step2 .sc-off')) setText(b, fmtMs(s.audio.nudge || 0)); }
   function drawTimeline() {
     const s = TL.s, cv = TL.cv;
     if (!s || !cv || !cv.isConnected || !s.audio || !s.audio.pk || !s.audio.al) return;
@@ -1066,14 +1228,14 @@
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-    const g = cv.getContext('2d'), css = getComputedStyle(card);
+    const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const L = tlLanes(h), t0 = v.c - v.span / 2, pps = w / v.span, off = a.al.offset + (a.nudge || 0);
-    const ink = css.getPropertyValue('--ink-2').trim() || '#556', accent = css.getPropertyValue('--accent').trim() || '#e0316b', line = css.getPropertyValue('--line').trim() || '#ddd';
+    const ink = '#8f8f8f', accent = '#d9638c', line = '#3a3a3a';
     // a lane: its background, then the waveform (mirrored), each pixel the loudest of its bins
     const lane = (pks, base, [y, lh], color, label) => {
-      g.fillStyle = css.getPropertyValue('--surface-2').trim() || '#f3f4f6'; g.fillRect(0, y, w, lh);
+      g.fillStyle = '#161616'; g.fillRect(0, y, w, lh);
       g.fillStyle = color;
       const mid = y + lh / 2;
       for (let x = 0; x < w; x++) {
@@ -1084,17 +1246,18 @@
         const hh = Math.max(0.5, (m / 255) * (lh / 2 - 2));
         g.fillRect(x, mid - hh, 1, hh * 2);
       }
-      g.font = '600 11px system-ui, sans-serif'; g.textBaseline = 'top';
+      const fs = lh < 24 ? 10 : 11;
+      g.font = `${fs}px system-ui, sans-serif`; g.textBaseline = 'top';
       const tw = g.measureText(label).width;
-      g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(4, y + 3, tw + 8, 15);
-      g.fillStyle = '#333'; g.fillText(label, 8, y + 5);
+      g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(2, y + 2, tw + 8, fs + 4);
+      g.fillStyle = '#cfcfcf'; g.fillText(label, 6, y + 4);
     };
     lane(pk.rec, pk.t0, L.rec, ink, '錄影');
     lane(pk.ref, off, L.ref, accent, '原曲');
     // the ruler: ticks at a step that leaves room for the labels
     const steps = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10], step = steps.find((x) => x * pps >= 70) || 10;
     g.fillStyle = line; g.fillRect(0, L.ruler, w, 1);
-    g.fillStyle = ink; g.font = '600 10px system-ui, sans-serif'; g.textBaseline = 'top';
+    g.fillStyle = '#7a7a7a'; g.font = '10px system-ui, sans-serif'; g.textBaseline = 'top';
     for (let t = Math.ceil(t0 / step) * step; t < t0 + v.span; t += step) {
       const x = Math.round((t - t0) * pps) + 0.5;
       g.fillRect(x, L.ruler, 1, 5);
@@ -1104,9 +1267,9 @@
     // the play's start, and a line under the pointer across both lanes (to compare their peaks)
     if (s.play && s.play.cut != null) {
       const x = (s.play.cut - t0) * pps;
-      if (x >= 0 && x <= w) { g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(Math.round(x), 0, 1, L.ruler); }
+      if (x >= 0 && x <= w) { g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(Math.round(x), 0, 1, L.ruler); }
     }
-    if (TL.hover != null) { g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(Math.round(TL.hover), 0, 1, L.ruler); }
+    if (TL.hover != null) { g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(Math.round(TL.hover), 0, 1, L.ruler); }
   }
   // listen: from the music's start (or where the monitor is, inside it) with the clean audio on
   function tryListen(s) {
@@ -1120,33 +1283,54 @@
   }
 
   // ---------- the clean audio on the monitor: played along with the video (Web Audio), the video's own sound low ----------
-  let actx = null, pNode = null, pGain = null;
+  // (and the game's sounds where the export will lay them: what's heard here is what comes out)
+  let actx = null, pNode = null, pGain = null, pFx = [], pRun = 0;
   const decoded = new WeakMap();
   function bufferOf(blob) {
-    if (!decoded.has(blob)) decoded.set(blob, blob.arrayBuffer().then((b) => actx.decodeAudioData(b)));
+    if (!decoded.has(blob)) decoded.set(blob, blob.arrayBuffer().then((b) => actx.decodeAudioData(b)).catch((e) => { decoded.delete(blob); throw e; }));
     return decoded.get(blob);
   }
-  function stopPreview() { if (pNode) { try { pNode.stop(); } catch {} pNode.disconnect(); pNode = null; } }
+  function stopPreview() {
+    if (pNode) { try { pNode.stop(); } catch {} pNode.disconnect(); pNode = null; }
+    for (const n of pFx) { try { n.stop(); } catch {} n.disconnect(); }
+    pFx = [];
+  }
   function previewSync() {
     stopPreview();
     vid.volume = S.preview ? Math.max(0.05, S.out.live) : 1;
     const s = selSong();
-    if (!S.preview || vid.paused || !s || !s.audio || s.audio.state !== 'ok') return;
+    if (!S.preview || vid.paused || !s) return;
+    const span = S.out.clean !== false && s.audio && s.audio.state === 'ok' ? cleanSpan(s) : null, blob = span && s.audio.blob;
+    const cues = S.out.sfx !== false && sfxGot ? cuePlan(s, sfxGot) : [];
+    if (!span && !cues.length) return;
     if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); pGain = actx.createGain(); pGain.connect(actx.destination); } catch { return; } }
     if (actx.state === 'suspended') actx.resume().catch(() => {});
-    const span = cleanSpan(s), blob = s.audio.blob;
-    if (!span) return;
-    bufferOf(blob).then((buf) => {
-      if (vid.paused || !S.preview || selSong() !== s || (s.audio && s.audio.blob) !== blob) return;
-      stopPreview();
+    const run = ++pRun, rate = () => vid.playbackRate, stale = () => run !== pRun || vid.paused || !S.preview || selSong() !== s;
+    if (span) bufferOf(blob).then((buf) => {
+      if (stale() || (s.audio && s.audio.blob) !== blob) return;
       const t = vid.currentTime, node = actx.createBufferSource();
-      node.buffer = buf; node.playbackRate.value = vid.playbackRate;
+      node.buffer = buf; node.playbackRate.value = rate();
       node.connect(pGain);
       // (the clean audio only where it plays in the export: its span)
       const from = Math.max(t, span.a), until = span.b, now = actx.currentTime;
       if (until <= from) return;
-      node.start(now + (from - t) / vid.playbackRate, from - span.offset, until - from);
+      node.start(now + (from - t) / rate(), from - span.offset, until - from);
       pNode = node;
+    }, () => {});
+    // (the result's music goes round as the export's does: on from the file's second half)
+    for (const c of cues) bufferOf(sfxGot[c.file]).then((buf) => {
+      if (stale()) return;
+      const t = vid.currentTime, until = Math.min(c.end, s.end), from = Math.max(t, c.at), now = actx.currentTime, L = SFX.loop;
+      if (until <= from) return;
+      const node = actx.createBufferSource(), loop = c.kind === 'bgm' && buf.duration > L;
+      node.buffer = buf; node.playbackRate.value = rate();
+      node.connect(pGain);
+      let u = from - c.at;
+      if (loop) { const end = Math.min(buf.duration, 2 * L); node.loop = true; node.loopStart = end - L; node.loopEnd = end; if (u >= end) u = end - L + ((u - end) % L); }
+      else if (u >= buf.duration) return;
+      node.start(now + (from - t) / rate(), u);
+      node.stop(now + (until - t) / rate());
+      pFx.push(node);
     }, () => {});
   }
   vid.addEventListener('play', previewSync);
@@ -1156,11 +1340,10 @@
   const cleanBtn = $('#cleanBtn');
   function renderPreviewBtn() {
     if (!cleanBtn) return;
-    const s = selSong(), ok = !!(s && s.audio && s.audio.state === 'ok');
-    cleanBtn.hidden = !window.MaiSongs || !onServer;
+    cleanBtn.hidden = !onServer;
     cleanBtn.classList.toggle('on', !!S.preview);
     cleanBtn.setAttribute('aria-pressed', String(!!S.preview));
-    cleanBtn.title = S.preview ? '原曲：開（點一下關掉）' : ok ? '原曲：關（點一下疊上原曲試聽）' : '這首還沒有原曲';
+    cleanBtn.title = S.preview ? '成品聲音：開（原曲和遊戲音效疊在錄影上，和匯出的一樣）' : '成品聲音：關（現在聽到的是錄影原本的聲音）';
   }
   if (cleanBtn) cleanBtn.addEventListener('click', () => { S.preview = !S.preview; renderPreviewBtn(); if (!vid.paused) previewSync(); else { stopPreview(); vid.volume = S.preview ? Math.max(0.05, S.out.live) : 1; } });
   // (the row's checkbox focused again after the list is rebuilt, else the add button: a keyboard keeps its place)
@@ -1318,7 +1501,7 @@
     } else {
       // the fade as the clip will have it — while it plays; paused, never so dark the frame can't be seen
       const F = fadeLen(), a = F > 0 ? clamp(Math.min((t - s.start) / F, (s.end - t) / F), 0, 1) : 1;
-      fade.style.opacity = Math.min(1 - a, vid.paused ? 0.45 : 1).toFixed(3); tag.classList.remove('out');
+      fade.style.opacity = Math.min(1 - a, vid.paused ? 0.25 : 1).toFixed(3); tag.classList.remove('out');
       setText(tag, `${titleOf(s)}・${fmtTc(t - s.start)} / ${fmtTc(s.end - s.start)}`);
     }
     for (const st of STRIPS) placePh(st, t);
@@ -1488,6 +1671,7 @@
 
   // ---------- the whole recording: how much it looks like play, the songs, the playhead ----------
   const ov = $('#ov'), ovCv = $('canvas', ov), ovPh = $('.ph', ov);
+  const CUE_INK = { jingle: '#d8a13a', end: '#58b368', bgm: '#9b7fe0' };
   function drawOv() {
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = ov.clientWidth, H = ov.clientHeight, rec = S.cur;
     if (!W || !H) return;
@@ -1495,31 +1679,43 @@
     const g = ovCv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
+    // three lanes, as the labels beside them say: the recording and its songs, each one's clean audio, the game's sounds
+    const hv = Math.round(H * 0.44), ha = Math.floor((H - hv - 2) / 2), ya = hv + 1, yf = ya + ha + 1, hf = H - yf;
+    g.fillStyle = '#1a1a1a';
+    g.fillRect(0, 0, W, hv); g.fillRect(0, ya, W, ha); g.fillRect(0, yf, W, hf);
     if (!rec || !rec.info) return;
     const dur = rec.info.duration || 1, x = (t) => (t / dur) * W, heat = rec.det && rec.det.heat;
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#d92d50';
     if (heat) {
-      g.fillStyle = accent;
+      g.fillStyle = '#a0a0a0';
       for (let px = 0; px < W; px++) {
         const a = Math.floor((px / W) * dur), b = Math.max(a + 1, Math.floor(((px + 1) / W) * dur));
         let m = 0; for (let k = a; k < b && k < heat.length; k++) m = Math.max(m, heat[k]);
         if (m < 0.04) continue;
-        g.globalAlpha = 0.12 + 0.3 * m; g.fillRect(px, H * (1 - 0.55 * m) - 2, 1, H * 0.55 * m);
+        g.globalAlpha = 0.1 + 0.22 * m; g.fillRect(px, hv - (hv - 2) * m, 1, (hv - 2) * m);
       }
       g.globalAlpha = 1;
     }
-    g.font = '700 11px -apple-system, "PingFang TC", "Noto Sans TC Web", "Noto Sans TC", sans-serif';
-    g.textBaseline = 'middle'; g.textAlign = 'center';
+    g.font = '600 10px -apple-system, "PingFang TC", "Noto Sans TC Web", "Noto Sans TC", sans-serif';
+    g.textBaseline = 'middle'; g.textAlign = 'center'; g.lineWidth = 1;
+    const fx = S.out.sfx !== false && sfxGot ? sfxGot : null;
     for (const s of songsOf(rec)) {
-      const x0 = x(s.start), x1 = Math.max(x0 + 3, x(s.end)), sel = s.id === S.sel;
-      roundRect(g, x0, 5, x1 - x0, H - 10, 5);
-      g.fillStyle = sel ? accent : s.on ? 'rgba(217,45,80,.32)' : 'rgba(120,128,140,.18)';
-      g.fill();
-      g.lineWidth = sel ? 2 : 1;
-      g.strokeStyle = sel ? '#fff' : s.on ? accent : 'rgba(120,128,140,.6)';
-      if (!s.on) g.setLineDash([3, 3]);
-      g.stroke(); g.setLineDash([]);
-      if (x1 - x0 > 16) { g.fillStyle = sel ? '#fff' : '#17202c'; g.fillText(String(numberOf(s)), (x0 + x1) / 2, H / 2); }
+      const x0 = Math.round(x(s.start)), x1 = Math.max(x0 + 3, Math.round(x(s.end))), sel = s.id === S.sel, dim = s.on ? 1 : 0.4;
+      g.fillStyle = sel ? '#d9638c' : s.on ? 'rgba(217,99,140,.42)' : 'rgba(140,140,140,.16)';
+      g.fillRect(x0, 1, x1 - x0, hv - 2);
+      if (sel || !s.on) {
+        g.strokeStyle = sel ? '#fff' : 'rgba(150,150,150,.6)';
+        if (!sel) g.setLineDash([3, 3]);
+        g.strokeRect(x0 + 0.5, 1.5, x1 - x0 - 1, hv - 3); g.setLineDash([]);
+      }
+      if (x1 - x0 > 14) { g.fillStyle = sel ? '#fff' : s.on ? '#f0d3de' : '#8a8a8a'; g.fillText(String(numberOf(s)), (x0 + x1) / 2, hv / 2 + 0.5); }
+      const c = cleanSpan(s);
+      if (c) { g.globalAlpha = dim; g.fillStyle = sel ? '#d9638c' : 'rgba(217,99,140,.6)'; g.fillRect(x(c.a), ya + 2, Math.max(2, x(c.b) - x(c.a)), ha - 4); }
+      if (fx) for (const q of cuePlan(s, fx)) {
+        const a = x(q.at), b = x(Math.min(q.end, s.end));
+        g.globalAlpha = dim * (q.heard ? 1 : 0.5); g.fillStyle = CUE_INK[q.kind];
+        g.fillRect(a, yf + 2, Math.max(2, b - a), hf - 4);
+      }
+      g.globalAlpha = 1;
     }
     g.textAlign = 'start';
     placeOvPh(nowT());
@@ -1542,7 +1738,7 @@
     ov.addEventListener('pointermove', move); ov.addEventListener('pointerup', up); ov.addEventListener('pointercancel', up);
   });
   function drawAll() { for (const st of STRIPS) drawStrip(st); drawOv(); paintTime(); }
-  new ResizeObserver(() => { if (S.step === 2) { const s = selSong(); for (const st of STRIPS) { const w = st.el.clientWidth; if (w && Math.abs(clamp(w / 30, 8, 30) - st.W) > 0.5) recenter(s, st.which); } drawAll(); placeTl(); drawTimeline(); } }).observe($('#step2'));
+  new ResizeObserver(() => { if (S.step === 2) { const s = selSong(); for (const st of STRIPS) { const w = st.el.clientWidth; if (w && Math.abs(clamp(w / 30, 8, 30) - st.W) > 0.5) recenter(s, st.which); } drawAll(); drawTimeline(); } }).observe($('#step2'));
 
   // keys in step 2: space plays, I / O set the ends, ← → a frame (Shift: a second), ↑ ↓ the songs
   document.addEventListener('keydown', (e) => {
@@ -1550,7 +1746,7 @@
     const tag = e.target.tagName;
     if ((tag === 'INPUT' && (e.target.type === 'text' || e.key === ' ')) || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const s = selSong();
-    if (e.key === ' ' && !(tag === 'BUTTON' && e.target.closest('.panel-foot'))) { e.preventDefault(); vid.paused ? play() : pause(); }
+    if (e.key === ' ' && !(tag === 'BUTTON' && e.target.closest('.foot'))) { e.preventDefault(); vid.paused ? play() : pause(); }
     else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); setAtPlayhead('start'); }
     else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); setAtPlayhead('end'); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.target.closest('.handle')) {
@@ -1563,8 +1759,8 @@
     }
   });
   $('#next2').addEventListener('click', () => goto(3));
-  for (const n of $$('input[name=fade], input[name=res]')) n.addEventListener('change', () => { renderStep3(); });
-  for (const n of $$('input[name=hdr]')) n.addEventListener('change', () => {
+  for (const n of $$('[name=fade], [name=res]')) n.addEventListener('change', () => { renderStep3(); });
+  for (const n of $$('[name=hdr]')) n.addEventListener('change', () => {
     S.hdr = n.value;
     try { localStorage.setItem('zt-maimai-hdr', S.hdr); } catch {}
     renderStep3();
@@ -1572,7 +1768,7 @@
 
   // ---------- step 3: export ----------
   function settings() {
-    return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false,
+    return { fade: fadeLen(), maxShort: +ctl('res').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false,
       duo: S.out.duo !== false, names: [S.out.nameL || '1P', S.out.nameR || '2P'], sfx: S.out.sfx !== false };
   }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -1647,34 +1843,35 @@
   const hasClean = (s) => !!(s.audio && s.audio.state === 'ok' && cleanSpan(s));
   function renderStep3() {
     if (S.step !== 3) return;
+    cuePump();
     const st = settings(), picked = chosen(), one = st.mode !== 'each', kop = st.mode === 'kop';
     const list = S.running || S.hasRun ? S.queue.flatMap((j) => j.songs) : one ? filmList(picked, st) : picked;
     $('#step3').classList.toggle('running', S.running);
     // the settings shown as they are
-    for (const i of $$('input[name=omode]')) { i.checked = i.value === st.mode; i.disabled = S.running; }
-    for (const i of $$('input[name=badge]')) { i.checked = i.value === (st.badge ? 'on' : 'off'); i.disabled = S.running || !window.MaiSongs; }
-    for (const i of $$('input[name=clean]')) { i.checked = i.value === (st.clean ? 'on' : 'off'); i.disabled = S.running; }
+    setOpt('omode', st.mode, S.running);
+    setOpt('badge', st.badge ? 'on' : 'off', S.running || !window.MaiSongs);
+    setOpt('clean', st.clean ? 'on' : 'off', S.running);
     // (the game's sounds: their files fetched once step 3 asks for them)
-    for (const i of $$('input[name=sfx]')) { i.checked = i.value === (st.sfx ? 'on' : 'off'); i.disabled = S.running; }
-    if (st.sfx && !sfxLoad) sfxBlobs().then(() => renderStep3());
+    setOpt('sfx', st.sfx ? 'on' : 'off', S.running);
+    if (st.sfx && S.sfxOk == null && !sfxLoad) sfxBlobs().then(() => renderStep3());
     setText($('#sfxNote'), S.sfxOk === false ? '找不到音效檔' : SFX.name);
+    $('#sfxNote').classList.toggle('warn', S.sfxOk === false);
     $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || (!st.clean && !st.sfx);
     setText($('#liveVal'), `${Math.round(st.live * 100)}%`);
     $('#filmSet').hidden = !one;
     // (two players: both results on the film or only the user's, and their names)
     const duo = list.some((x) => rival(x));
     $('#duoSet').hidden = !duo;
-    // (the plan beside the settings' rows: the three always there, a film's, two players')
-    $('#xset').style.setProperty('--plan-rows', String(3 + (one ? 1 : 0) + (duo ? 1 : 0)));
-    for (const i of $$('input[name=duo]')) { i.checked = i.value === (st.duo ? 'on' : 'off'); i.disabled = S.running; }
+    setOpt('duo', st.duo ? 'on' : 'off', S.running);
     for (const [id, k] of [['#nameL', 'nameL'], ['#nameR', 'nameR']]) { const n = $(id); n.disabled = S.running || !st.duo; if (document.activeElement !== n) n.value = S.out[k] || ''; }
     $('#ktitle').placeholder = kop ? '例如 KOP8 預選' : '例如 段位認定';
+    $('#ktitle').disabled = S.running;
     if (document.activeElement !== $('#ktitle')) $('#ktitle').value = st.title;
     // (KOP: the session it counts; each song's best only, or every play — in order, the total following each song's
     // best)
     const KS = kop ? kopSession(picked) : null, sess = KS ? KS.pick : picked;
     const K = kop ? kopOf(sess) : null, repeats = K ? sess.length > K.slots.length : false;
-    $('#lblBest').hidden = $('#bestSeg').hidden = !kop || !repeats;
+    $('#bestRow').hidden = !kop || !repeats;
     setText($('#allLbl'), `全部 ${sess.length} 次`);
     $('#sessWrap').hidden = !KS || KS.all.length <= 1;
     if (KS && KS.all.length > 1 && document.activeElement !== $('#kopSess')) {
@@ -1684,22 +1881,20 @@
       $('#kopSess').value = KS.k < 0 ? 'all' : String(KS.pick[0].id);
       $('#kopSess').disabled = S.running;
     }
-    for (const i of $$('input[name=best]')) { i.checked = i.value === (st.best ? 'on' : 'off'); i.disabled = S.running; }
-    $('#badgeTipText').textContent = one ? '影片左上角會放這樣的歌曲資訊，合成一部時標上第幾首' : '影片左上角會放這樣的歌曲資訊';
-    tipFor = null;
+    setOpt('best', st.best ? 'on' : 'off', S.running);
     const nClean = list.filter(hasClean).length, nAud = list.filter((x) => x.audio).length;
     setText($('#cleanNote'), !nAud ? '' : nClean === list.length ? (list.length > 1 ? '每首都找到了' : '找到了') : `${nClean} / ${list.length} 首有原曲`);
     // HDR: a page can pass an HDR frame on but not change it (drawn — faded, a card on it — it becomes SDR), so an HDR
     // song is made SDR, or stays HDR with its picture copied when only its sound changes
     const fade = st.fade > 0, nHdr = list.filter(isHdr).length, draws = drawsOn(st), keep = !draws && fade && st.keepHdr && nHdr > 0;
     const copy = !draws && (!fade || (keep && nHdr === list.length)); // every picture copied
-    for (const i of $$('input[name=res]')) i.disabled = copy || S.running;
-    for (const i of $$('input[name=fade]')) i.disabled = S.running;
+    setOpt('res', ctl('res').value, copy || S.running);
+    setOpt('fade', ctl('fade').value, S.running);
     const many = new Set(list.map((s) => s.rec)).size > 1;
     $('#hdrTag').hidden = !nHdr;
     setText($('#hdrTag'), nHdr === list.length ? (many ? '都是 HDR' : '這支是 HDR') : `${nHdr} 首是 HDR`);
     $('#hdrSeg').hidden = !nHdr;
-    for (const i of $$('input[name=hdr]')) { i.checked = i.value === (draws ? 'sdr' : fade ? S.hdr : 'keep'); i.disabled = draws || !fade || S.running; }
+    setOpt('hdr', draws ? 'sdr' : fade ? S.hdr : 'keep', draws || !fade || S.running);
     $('#hdrNone').hidden = !!nHdr;
     setText($('#hdrNone'), many ? '都不是 HDR' : '這支不是 HDR');
     const big = list.some((s) => s.rec.info && s.rec.info.video && Math.min(s.rec.info.video.width, s.rec.info.video.height) > (st.maxShort || 1e9));
@@ -1718,23 +1913,20 @@
       }
       lines.push(line(null, st.best || !repeats ? `影片放每首最好的一次（${list.length} 首），` : `影片照順序放全部 ${list.length} 次，`, '右上角顯示總分；最後一首出成績時，畫面轉灰、疊上總結，2 秒後淡出'));
       const noAch = sess.filter((x) => achOf(x) == null);
-      if (noAch.length) lines.push(line('warn', `${nums(noAch)}沒有達成率（沒打完，或沒讀到：在歌曲資訊 ✎ 填上），不算進總分`));
+      if (noAch.length) lines.push(line('warn', `${nums(noAch)}沒有達成率（沒打完，或沒讀到），不算進總分：回「編輯」在歌曲資訊填上`));
       const unknown = sess.filter((x) => !(x.info && x.info.sid != null));
-      if (unknown.length) lines.push(line('warn', `${nums(unknown)}還不知道是哪首歌：在 ✎ 選好，重複打的同一首才會只算最好的一次`));
+      if (unknown.length) lines.push(line('warn', `${nums(unknown)}還不知道是哪首歌：回「編輯」選好，重複打的同一首才會只算最好的一次`));
       if (!scored.length) lines.push(line('warn', '還沒有任何一首有達成率，算不出總分'));
     } else lines.push(line(null, 'KOP：', el('b', { text: `${list.length} 首` }), '，右上角顯示總分'));
     // (read but not sure — a camera that moved, hands over the screen: worth a look before it's drawn or added up)
     const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (kop && x.info.ach != null && !x.info.achSure)));
-    if (guessed.length) lines.push(line('warn', `${nums(guessed)}的${kop ? '歌名或達成率' : '歌名'}是猜的，請在歌曲資訊（✎）裡看一下`));
+    if (guessed.length) lines.push(line('warn', `${nums(guessed)}的${kop ? '歌名或達成率' : '歌名'}讀得不太確定，請回「編輯」看一下`));
     if (st.badge) lines.push(line(null, '左上角放', el('b', { text: '歌名、難度' }), list.some((x) => !songOf(x)) ? '（還不知道歌名的就不放）' : ''));
     const duos = list.filter((x) => rival(x));
     if (duos.length && st.duo) lines.push(line(null, '雙人：出成績時下方並排兩位的達成率（', el('b', { text: `${st.names[0]} vs ${st.names[1]}` }), '），高的標 WIN',
       one && !kop && duos.length >= 2 ? '；最後一首出成績時畫面轉灰，疊上兩位的勝場和每首成績' : ''));
     if (st.clean) lines.push(line(nClean < list.length ? 'warn' : null, nClean ? `疊上原曲（${nClean === list.length ? '每首' : `${nClean} 首`}），現場聲音留 ${Math.round(st.live * 100)}%` : '還沒有找到原曲，會用錄到的聲音'));
-    if (st.sfx) {
-      lines.push(S.sfxOk === false ? line('warn', '伺服器上找不到遊戲音效的檔案，這次不會疊上')
-        : line(null, '開頭和結算疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：TRACK 畫面的開場音樂、結算畫面的音樂${st.clean ? '' : `，現場聲音留 ${Math.round(st.live * 100)}%`}`));
-    }
+    if (st.sfx) lines.push(sfxLine(list, st, line));
     if (copy) {
       if (!fade) lines.push(line(null, '畫面不重新壓縮：', el('b', { text: nHdr ? '原畫質、保留 HDR' : '原畫質' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
       else lines.push(line(null, `只淡入淡出聲音（${st.fade} 秒），畫面不重新壓縮：`, el('b', { text: '保留 HDR' })));
@@ -1762,40 +1954,93 @@
     renderOutputs();
     const finished = S.hasRun && !S.running;
     $('#runAll').hidden = finished;
-    $('#runAll').disabled = !list.length || S.running;
-    setText($('#runAll'), S.running ? '匯出中…' : one ? `合成 ${list.length} 首 →` : list.length > 1 ? `開始匯出 ${list.length} 首 →` : '開始匯出 →');
+    setText($('#runAll'), S.running ? '匯出中…' : one ? `合成 ${list.length} 首` : list.length > 1 ? `匯出 ${list.length} 首` : '匯出');
     $('#runAll').disabled = !list.length || S.running || (kop && K && !K.slots.some((g) => g.best));
     $('#restart').hidden = !finished;
     $('#back3').disabled = S.running;
     $('#overallRow').hidden = !S.running && !S.hasRun;
     renderOverall();
     renderStepper();
+    drawPreview(list, st, copy).catch(() => {});
   }
-  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=sfx], input[name=best], input[name=duo]')) n.addEventListener('change', () => {
-    const v = n.value;
+  // the game's sounds in a line: what was heard at these songs (as far as step 2 has asked), so what will be laid
+  function sfxLine(list, st, line) {
+    if (S.sfxOk === false) return line('warn', '找不到遊戲音效的檔案，這次不會疊上');
+    const live = st.clean ? '' : `，現場聲音留 ${Math.round(st.live * 100)}%`;
+    if (!sfxGot || list.some((s) => !(s.cue && s.cue.d))) return line(null, '疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：開場和結算的音樂，照錄影裡聽到的位置${live}`);
+    const plans = list.map((s) => cuePlan(s, sfxGot)), n = (kind) => plans.filter((p) => p.some((c) => c.kind === kind)).length;
+    const jn = [...new Set(plans.flatMap((p) => p.filter((c) => c.kind === 'jingle').map((c) => c.name)))];
+    const some = (k, all) => (k === list.length ? all : `${k} 首`);
+    const parts = [n('jingle') ? `開場（${jn.join('、')}）${some(n('jingle'), '')}` : '', n('end') ? `FULL COMBO／ALL PERFECT ${n('end')} 首` : '', n('bgm') ? `結算音樂${some(n('bgm'), '')}` : ''].filter(Boolean);
+    if (!parts.length) return line('warn', '遊戲音效：錄影裡沒有聽到開場和結算的音樂，不會疊上');
+    // (no jingle at all: not heard anywhere in these recordings — or heard, and these clips start after it; switched
+    // off for every song is the user's own choice, and needs no word)
+    const noJ = n('jingle') || list.every((s) => s.jg === 'off') ? '' : list.every((s) => !s.jg && !jingleOf(s.rec)) ? '；沒聽到開場音樂，不放' : '；開頭留得不夠，開場音樂放不下';
+    return line(null, '疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：${parts.join('、')}${noJ}${live}`);
+  }
+  for (const n of $$('[name=omode], [name=badge], [name=clean], [name=sfx], [name=best], [name=duo]')) n.addEventListener('change', () => {
+    const v = optOf(n.name);
     if (n.name === 'omode') S.out.mode = v; else S.out[n.name] = v === 'on';
     saveOut(); renderStep3();
   });
-  // the song card as it will look: the first chosen song's card over a frame of its play (drawn when asked to)
-  let tipFor = null;
-  async function drawBadgeTip() {
-    const cv = $('#badgeCv'), list = chosen(), s = list.find((x) => songOf(x)) || list[0] || null, one = S.out.mode !== 'each';
-    const key = s ? `${s.id}|${s.info && s.info.sid}|${s.info && s.info.diff}|${s.info && s.info.type}|${one}|${list.length}` : `-|${one}`;
-    if (tipFor === key) return;
-    tipFor = key;
-    const g = cv.getContext('2d'), W = cv.width, H = cv.height;
-    g.fillStyle = '#15171d'; g.fillRect(0, 0, W, H);
-    if (s) {
-      const t = s.play && s.play.cut != null ? s.play.cut + 25 : (s.start + s.end) / 2, a = thumbAt(s.rec, sampleAt(s.rec, t));
-      if (a) { const k = Math.max(W / a[3], H / a[4]); g.imageSmoothingQuality = 'high'; g.drawImage(a[0], a[1], a[2], a[3], a[4], (W - a[3] * k) / 2, (H - a[4] * k) / 2, a[3] * k, a[4] * k); }
-    }
-    const e = s && songOf(s) ? entryOf(s) : { title: '曲名', artist: '歌手', jacket: '', diff: 'master', level: '14+', type: 'dx' };
-    const b = await MaiOverlay.badge(e, H, one ? { label: `TRACK 1 / ${Math.max(1, list.length)}` } : {});
-    if (tipFor !== key) return;
-    g.drawImage(b.bmp, b.x, b.y);
+  // a recording's own picture at t, for the preview: taken once per place with a video element of its own, at most
+  // 960 wide → a canvas, or null where the browser can't show the file (the thumbnail stays then)
+  const stills = new Map();
+  function stillOf(rec, t) {
+    const key = `${rec.id}|${t.toFixed(1)}`;
+    if (stills.has(key)) return stills.get(key);
+    const p = new Promise((ok) => {
+      if (!rec.file) { ok(null); return; }
+      if (!rec.url) rec.url = URL.createObjectURL(rec.file);
+      const v = document.createElement('video');
+      let done = false;
+      const end = (c) => { if (done) return; done = true; clearTimeout(tm); v.removeAttribute('src'); v.load(); ok(c); };
+      const tm = setTimeout(() => end(null), 10000);
+      const take = () => {
+        if (done || !v.videoWidth) { end(null); return; }
+        const c = document.createElement('canvas'), k = Math.min(1, 960 / v.videoWidth);
+        c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+        try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); end(c); } catch { end(null); }
+      };
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.addEventListener('error', () => end(null));
+      v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(t, Math.max(0, (v.duration || t) - 0.1)); });
+      v.addEventListener('seeked', () => (v.requestVideoFrameCallback ? (v.requestVideoFrameCallback(take), setTimeout(take, 400)) : setTimeout(take, 60)));
+      v.src = rec.url;
+    });
+    if (stills.size > 6) stills.delete(stills.keys().next().value);
+    stills.set(key, p);
+    return p;
   }
-  for (const t of ['pointerenter', 'focus']) $('#badgeInfo').addEventListener(t, () => { drawBadgeTip().catch(() => {}); });
-  $('#badgeInfo').closest('.tipwrap').addEventListener('pointerenter', () => { drawBadgeTip().catch(() => {}); });
+  // the picture as it will come out: a frame of the first chosen song's play in the output's shape, its card on it
+  let prevFor = null;
+  async function drawPreview(list, st, copy) {
+    const cv = $('#badgeCv'), s = list.find((x) => songOf(x)) || list[0] || null, one = st.mode !== 'each', kop = st.mode === 'kop';
+    const o = s ? outSize([s], copy ? 0 : st.maxShort) : { w: 1920, h: 1080 };
+    setText($('#h3p'), s ? `${titleOf(s)}・${o.w} × ${o.h}${copy ? '（原畫質）' : ''}` : '');
+    const t = s ? (s.play && s.play.cut != null ? s.play.cut + 25 : (s.start + s.end) / 2) : 0, a = s ? thumbAt(s.rec, sampleAt(s.rec, t)) : null;
+    const card = st.badge && s && songOf(s) && window.MaiOverlay ? entryOf(s) : null, p = card && st.duo ? rival(s) : null;
+    const key = [s ? s.id : 0, card ? [card.title, card.diff, card.level, card.type, p ? [p.diff, p.level, s.rec.duo.me, ...st.names] : 0] : 0, one, kop, list.length, o.w, o.h, !!a].join('|');
+    if (prevFor === key) return;
+    prevFor = key;
+    const g = cv.getContext('2d'), W = cv.width, H = cv.height, k = Math.min(W / o.w, H / o.h), w = o.w * k, h = o.h * k, x0 = (W - w) / 2, y0 = (H - h) / 2;
+    let pic = a, badge = null;
+    const paint = () => {
+      g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#141414'; g.fillRect(x0, y0, w, h);
+      if (pic) { g.imageSmoothingQuality = 'high'; g.drawImage(pic[0], pic[1], pic[2], pic[3], pic[4], x0, y0, w, h); }
+      if (badge) g.drawImage(badge.bmp, x0 + badge.x, y0 + badge.y);
+    };
+    paint();
+    // (the thumbnail is a few dozen pixels: the recording's own picture takes its place once it's there)
+    if (s) stillOf(s.rec, t).then((c) => { if (c && prevFor === key) { pic = [c, 0, 0, c.width, c.height]; paint(); } });
+    if (!card) return;
+    const label = !one ? '' : `TRACK 1 / ${Math.max(1, kop ? kopOf(list).slots.length : list.length)}`;
+    const pair = p ? (s.rec.duo.me === 0 ? [card, p] : [p, card]) : null;
+    const b = await MaiOverlay.badge(card, Math.min(w, h), { label, duo: pair && pair.map((x, i) => ({ name: st.names[i], diff: x.diff, level: x.level })) });
+    if (prevFor !== key) return;
+    badge = b; paint();
+  }
   $('#live').addEventListener('input', () => { S.out.live = clamp(+$('#live').value / 100, 0, 1); S.out.liveHand = true; saveOut(); setText($('#liveVal'), `${Math.round(S.out.live * 100)}%`); if (S.preview && !vid.paused) vid.volume = Math.max(0.05, S.out.live); });
   $('#live').addEventListener('change', () => renderStep3());
   $('#ktitle').addEventListener('input', () => { S.out.title = $('#ktitle').value.slice(0, 60); saveOut(); renderOutputs(); });
@@ -1803,6 +2048,7 @@
   $('#ktitle').addEventListener('keydown', (e) => e.stopPropagation());
   for (const [id, k] of [['#nameL', 'nameL'], ['#nameR', 'nameR']]) {
     $(id).addEventListener('input', () => { S.out[k] = $(id).value.trim().slice(0, 16); saveOut(); });
+    $(id).addEventListener('change', () => renderStep3());
     $(id).addEventListener('keydown', (e) => e.stopPropagation());
   }
   function jobOf(s) { return S.queue.find((j) => j.songs.includes(s)); }
@@ -1853,7 +2099,7 @@
   }
   function renderOverall() {
     const ov3 = $('#overall'), q = S.queue, film = q.length === 1 && !!q[0].film;
-    if (!S.running && !S.hasRun) { ov3.replaceChildren(); $('#h3p').textContent = S.out.mode === 'kop' ? 'KOP：每首最好的成績加起來，合成一部 MP4' : S.out.mode === 'one' ? '合成一部 MP4' : '每首存成一個 MP4'; return; }
+    if (!S.running && !S.hasRun) { ov3.replaceChildren(); setText($('#note3'), S.out.mode === 'each' ? '每首一個 MP4' : '一部 MP4'); return; }
     const done = q.filter((j) => j.run === 'done');
     const unit = film ? '部' : '首';
     if (!S.running) {
@@ -1867,8 +2113,7 @@
         el('div', { class: 'progress' }, el('span', { id: 'ovBar', style: `width:${(p * 100).toFixed(1)}%` })));
     }
     $('#stopRun').hidden = !S.running;
-    $('#h3p').textContent = S.running ? '處理中請不要關閉這個分頁' : S.hasRun ? (done.length === q.length ? '全部完成' : `完成 ${done.length} / ${q.length} ${unit}`) : '每首存成一個 MP4';
-    $('#note3').textContent = S.running && !film ? `${done.length} / ${q.length} 首完成` : '';
+    setText($('#note3'), S.running ? `${film ? '' : `${done.length} / ${q.length} 首完成・`}處理中，請不要關閉這個分頁` : done.length === q.length ? '全部完成' : `完成 ${done.length} / ${q.length} ${unit}`);
   }
   let tickPending = false;
   function tick3(j) {
@@ -1908,70 +2153,145 @@
   function mixOf(s, st) {
     if (!st.clean || !hasClean(s)) return null;
     const span = cleanSpan(s), al = s.audio.al;
-    return { ref: s.audio.blob, offset: span.offset, drift: 0, mid: al.mid || 0, a: span.a, b: span.b, recRms: recRms(s.rec, span.a, span.b), live: st.live };
+    return { ref: s.audio.blob, offset: span.offset, drift: 0, mid: al.mid || 0, a: span.a, b: span.b, recRms: recRms(s.rec, span.a, span.b), live: st.live, game: !!(s.audio.src && s.audio.src.kind === 'lib') };
   }
   // ---------- the game's own sounds over each song's start and end ----------
-  // The version's — CiRCLE and CiRCLE PLUS share them (the international game's now): the track start screen's jingle,
-  // and the result screen's music, CLEAR's or FAILED's (one backing, CLEAR's with its tune; looped every 16 bars).
-  // Their files sit beside the page in sfx/ — not in the repository — at the game's own level (each scaled so a
-  // capture's songs match the library's copies of them). Where they go:
-  // · the jingle starts as the track start screen comes, 6.37 s before the song's audio — when that's the library's
-  //   copy, which lines up with the cabinet's own (four songs of two captures: ± 0.04 s; the file starts 0.05 s before
-  //   the jingle). Another copy (YouTube's, the user's) starts where it likes: then 6.12 s before the cut into play
-  //   (± 0.45 s on the user's recordings).
-  // · the result's music where the cabinet's own copy is heard (align.js locate(), 0.6 s before the play's end to 1.6 s
-  //   after: on all 6 of the user's results at 12–24, never over 8 where it isn't — taken from 9.5), the recording at
-  //   `live` under it; else 0.5 s after the play's end (it was 0.1–0.9 s), the recording turned down twice as far so
-  //   the two copies don't double. It stops as the result leaves (a close over the last result keeps it to the end).
-  //   FAILED's when that one's heard clearly better (by 1.4×: they share their backing), else under 80 %.
-  const SFX = { name: 'CiRCLE PLUS', dir: 'sfx/circle/', lead: 6.42, cutLead: 6.17, len: 6.15, loop: 192 / 7, after: 0.5, from: 0.6, to: 1.6, minSnr: 9.5, songRms: 0.27 };
-  let sfxLoad = null;
-  // the three files, once (null: they aren't on the server)
+  // The version's — CiRCLE and CiRCLE PLUS share them (the international game's now). Their files sit beside the page
+  // in sfx/ — not in the repository — at the game's own level (each scaled so a capture's songs match the library's
+  // copies of them); sfx/…/index.json lists the ones a copy of the site has beyond the three every copy has (the
+  // ordinary jingle, CLEAR's and FAILED's music). What the game plays, and where each goes:
+  // · the track start screen's jingle — the ordinary one, or Festa's on every song while a Festa event is open (the
+  //   game picks by the event, not the song). Which one, and whether any, is asked of the recording (align.js
+  //   locate()): with the library's copy of the song lined up, the jingle starts a fixed time before it (the ordinary
+  //   one 6.37 s, Festa's 6.27 s: ± 0.04 s on seven songs of three recordings; sting's file starts 0.05 s before its
+  //   sound) — heard when it's within 0.12 s of there at 7.2 or over (the real ones 7.6–38, the other jingle there
+  //   under 5.6; elsewhere in the recordings 1 window in 160 reaches 7.2); another copy of the song (YouTube's, the
+  //   user's) starts where it likes, so then anywhere within 1.5 s of where the cut into play puts it, at 10.5 or over
+  //   (the real ones 7.8–36, nothing else over 9.6). A recording has one jingle — the one heard best over its songs —
+  //   laid where it's heard, else where it's due; none heard in the whole recording, none is laid (a wrong jingle
+  //   over the cabinet's own is worse than none). A song can be told otherwise (s.jg).
+  // · the play's closing sound — FULL COMBO, ALL PERFECT, or the two of a FULL SYNC — where the result said so (the
+  //   judgments read off the result: no MISS, or nothing under PERFECT) and it's heard in the last 8 s of the play
+  //   (the sound alone isn't enough: the notes' own clicks reach 12 against it).
+  // · the result's music where the cabinet's own copy is heard (0.6 s before the play's end to 1.6 s after: on all 6
+  //   of the user's results at 12–24, never over 8 where it isn't — taken from 9.5), the recording at `live` under it;
+  //   else 0.5 s after the play's end (it was 0.1–0.9 s), the recording turned down twice as far so the two copies
+  //   don't double. It stops as the result leaves (a close over the last result keeps it to the end). FAILED's when
+  //   that one's heard clearly better (by 1.4×: they share their backing), else under 80 % (the game's own rule:
+  //   CLEAR's from rank A).
+  const SFX = { name: 'CiRCLE PLUS', dir: 'sfx/circle/', base: ['sting', 'clear', 'failed'],
+    jingles: [{ k: 'normal', file: 'sting', name: '一般', lead: 6.42, cutLead: 6.17, len: 6.15 }, { k: 'festa', file: 'festa', name: 'Festa', lead: 6.27, cutLead: 5.76, len: 4.36 }],
+    ends: [{ k: 'fc', name: 'FULL COMBO' }, { k: 'ap', name: 'ALL PERFECT' }, { k: 'fs', name: 'FULL SYNC' }, { k: 'fsd', name: 'FULL SYNC DX' }],
+    tol: 0.12, nearSnr: 7.2, farSnr: 10.5, endSnr: 9, endLen: 3.1, loop: 192 / 7, after: 0.5, from: 0.6, to: 1.6, minSnr: 9.5, songRms: 0.27 };
+  let sfxLoad = null, sfxGot = null;
+  // the files, once: { sting, clear, failed, and the others there are } (null: they aren't on the server — asked again
+  // the next time they're wanted)
   function sfxBlobs() {
     if (!sfxLoad) {
-      sfxLoad = Promise.all(['sting', 'clear', 'failed'].map((n) => fetch(`${SFX.dir}${n}.m4a`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })))
-        .then(([sting, clear, failed]) => { S.sfxOk = true; return { sting, clear, failed }; })
-        .catch(() => { S.sfxOk = false; return null; });
+      const get = (n) => fetch(`${SFX.dir}${n}.m4a`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); });
+      const p = fetch(`${SFX.dir}index.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+        .then((ix) => [...new Set([...SFX.base, ...(ix && Array.isArray(ix.files) ? ix.files.filter((n) => /^[a-z0-9]+$/.test(n)) : [])])])
+        .then((names) => Promise.all(names.map((n) => get(n).then((b) => [n, b], (e) => { if (SFX.base.includes(n)) throw e; return null; }))))
+        .then((list) => { S.sfxOk = true; sfxGot = Object.fromEntries(list.filter(Boolean)); return sfxGot; })
+        .catch(() => { S.sfxOk = false; if (sfxLoad === p) sfxLoad = null; return null; });
+      sfxLoad = p;
     }
     return sfxLoad;
   }
-  // where the jingle's file starts in the recording (null: not in the clip)
-  function stingAt(s) {
-    const a = s.audio, cut = s.play && s.play.cut != null ? s.play.cut : null;
-    const at = a && a.state === 'ok' && a.al && a.src && a.src.kind === 'lib' ? a.al.offset + (a.nudge || 0) - SFX.lead : cut != null ? cut - SFX.cutLead : null;
-    return at != null && at >= s.start - 1 && at < (cut != null ? cut : s.end) - 1 ? at : null;
-  }
-  // about where the result's music starts: the play's end (without one, the result's coming)
+  // where the library's copy of the song starts in the recording (the game's own audio: its jingle a fixed time before)
+  const libAt = (s) => { const a = s.audio; return a && a.state === 'ok' && a.al && a.src && a.src.kind === 'lib' ? a.al.offset + (a.nudge || 0) : null; };
+  const cutOf = (s) => (s.play && s.play.cut != null ? s.play.cut : null);
+  // where the result's music is looked for from: the play's end (the last note's fade), else just before the result
   const resultFrom = (s) => (s.play && s.play.end != null ? s.play.end : s.ev && s.ev.R0 != null ? s.ev.R0 - 1.1 : null);
-  // the cabinet's own result music in the recording → { at, snr, k (0 CLEAR's, 1 FAILED's), other } | null; once a song
-  function lockResult(s, b) {
-    const E = resultFrom(s), dur = s.rec.info ? s.rec.info.duration : 0;
-    const len = E == null ? 0 : Math.min(10, dur - (E + SFX.to) - 0.1);
-    if (len < 4) return Promise.resolve(null);
-    const key = E.toFixed(2);
-    if (!(s.bgm && s.bgm.key === key)) {
-      s.bgm = { key, p: alignCall({ kind: 'lock', file: s.rec.file, from: E - SFX.from, to: E + SFX.to + len, len, refs: [b.clear, b.failed], keys: ['circle/clear', 'circle/failed'] }).then((d) => d.result).catch(() => null) };
-    }
-    return s.bgm.p;
+  // what of the game's sounds is heard at a song — { jingle: { normal?, festa? }, end: { fc?, … }, bgm } with each
+  // one's { at, snr } — asked of align.js once per song and place (s.cue; .d once it's answered)
+  function cuesOf(s, b) {
+    const lib = libAt(s), cut = cutOf(s), E = resultFrom(s), dur = s.rec.info ? s.rec.info.duration : 0;
+    const key = [lib, cut, E].map((x) => (x == null ? '' : x.toFixed(2))).concat(Object.keys(b).length).join('|');
+    if (s.cue && s.cue.key === key) return s.cue.p;
+    const cue = { key, d: null, p: null };
+    const lock = (m) => alignCall({ kind: 'lock', file: s.rec.file, ...m });
+    cue.p = (async () => {
+      const d = { jingle: {}, end: {}, bgm: null };
+      const jg = SFX.jingles.filter((j) => b[j.file]), due = jg.map((j) => (lib != null ? lib - j.lead : cut != null ? cut - j.cutLead : null));
+      if (jg.length && due[0] != null) {
+        const slack = lib != null ? 0.5 : 1.5;
+        const r = await lock({ from: Math.min(...due) - slack, to: Math.max(...due) + slack + 6.2, len: 6.2, refs: jg.map((j) => b[j.file]), keys: jg.map((j) => `circle/${j.file}`), near: lib != null ? due : null, tol: SFX.tol });
+        jg.forEach((j, i) => { const x = r.all && r.all[i]; if (x && x.snr >= (lib != null ? SFX.nearSnr : SFX.farSnr)) d.jingle[j.k] = x; });
+      }
+      const en = SFX.ends.filter((x) => b[x.k]);
+      if (en.length && E != null) {
+        const r = await lock({ from: E - 8, to: E + 2 + SFX.endLen, len: SFX.endLen, refs: en.map((x) => b[x.k]), keys: en.map((x) => `circle/${x.k}`) });
+        en.forEach((x, i) => { const y = r.all && r.all[i]; if (y && y.snr >= SFX.endSnr) d.end[x.k] = y; });
+      }
+      const len = E == null ? 0 : Math.min(10, dur - (E + SFX.to) - 0.1);
+      if (len >= 4) d.bgm = (await lock({ from: E - SFX.from, to: E + SFX.to + len, len, refs: [b.clear, b.failed], keys: ['circle/clear', 'circle/failed'] })).result;
+      return d;
+    })().then((d) => { cue.d = d; if (S.step >= 2) soon(); return d; }, () => { if (s.cue === cue) { s.cue = null; s.cueFail = (s.cueFail || 0) + 1; } return null; });
+    s.cue = cue;
+    return cue.p;
   }
-  // a clip's game sounds, as export.js lays them (null: none of them in it)
-  async function sfxOf(s, st, b) {
-    const list = [], at = stingAt(s), E = resultFrom(s);
-    // (the jingle is 8 dB under a song, and what the phone hears there is the arcade, as loud as the song: under it
-    // the recording goes down twice as far)
-    if (at != null) list.push({ key: 'circle/sting', ref: b.sting, at, end: at + SFX.len, live: st.live / 2, fo: 0.05 });
+  // steps 2 and 3 show them: asked in the background once a song's audio has settled (a song whose asking failed
+  // twice is left to the export)
+  let cueT = 0;
+  function cuePump() {
+    if (S.out.sfx === false || !onServer || cueT) return;
+    cueT = setTimeout(() => {
+      cueT = 0;
+      sfxBlobs().then((b) => {
+        if (!b || S.step < 2) return;
+        for (const s of S.songs) { const st = s.audio && s.audio.state; if (st !== 'find' && st !== 'fetch' && st !== 'align' && !(s.cueFail >= 2)) cuesOf(s, b); }
+      });
+    }, 300);
+  }
+  // a recording's jingle: the one heard best over its songs (as far as they've been asked) — null: none heard
+  function jingleOf(rec) {
+    const sum = {};
+    for (const s of songsOf(rec)) if (s.cue && s.cue.d) for (const k in s.cue.d.jingle) sum[k] = (sum[k] || 0) + s.cue.d.jingle[k].snr;
+    return Object.keys(sum).sort((x, y) => sum[y] - sum[x])[0] || null;
+  }
+  // what the result said of the play, for its closing sound: 'ap' (nothing under PERFECT), 'fc' (no MISS), else null
+  function markOf(s) {
+    const r = s.info && s.info.res, c = r && r.counts;
+    if (!c || !r.sure || c.miss !== 0) return null;
+    return c.great === 0 && c.good === 0 ? 'ap' : 'fc';
+  }
+  // a song's sounds as they'll be laid, from what's been heard (s.cue.d) — [{ kind: 'jingle' | 'end' | 'bgm', file,
+  // name, at, end, heard }] in the recording's time; b: the files there are
+  function cuePlan(s, b) {
+    const d = s.cue && s.cue.d, out = [];
+    if (!d || !b) return out;
+    const lib = libAt(s), cut = cutOf(s), E = resultFrom(s);
+    const want = s.jg && s.jg !== 'auto' ? s.jg : jingleOf(s.rec), j = SFX.jingles.find((x) => x.k === want && b[x.file]);
+    if (j) {
+      // (a clip that starts at its last retry: only a jingle that's heard there — the game may not play one again)
+      const h = d.jingle[j.k], at = h ? h.at : s.trimmed && (!s.jg || s.jg === 'auto') ? null : lib != null ? lib - j.lead : cut != null ? cut - j.cutLead : null;
+      if (at != null && at >= s.start - 1 && at < (cut != null ? cut : s.end) - 1) out.push({ kind: 'jingle', file: j.file, name: j.name, at, end: at + j.len, heard: !!h });
+    }
+    const mark = markOf(s);
+    if (mark) {
+      const h = (mark === 'ap' ? ['ap', 'fsd'] : ['fc', 'fs']).map((k) => d.end[k] && { k, ...d.end[k] }).filter(Boolean).sort((x, y) => y.snr - x.snr)[0];
+      if (h && h.at < s.end - 1) out.push({ kind: 'end', file: h.k, name: SFX.ends.find((x) => x.k === h.k).name, at: h.at, end: h.at + SFX.endLen, heard: true });
+    }
     if (E != null) {
-      const r = await lockResult(s, b), heard = r && r.snr >= SFX.minSnr ? r : null, a = achOf(s);
+      const r = d.bgm, heard = r && r.snr >= SFX.minSnr ? r : null, a = achOf(s);
       const from = heard ? heard.at : E + SFX.after, failed = heard && heard.snr >= 1.4 * heard.other ? heard.k === 1 : a != null && a < 80;
       const R1 = s.ev && s.ev.R1;
-      if (from < s.end - 1) {
-        list.push({ key: failed ? 'circle/failed' : 'circle/clear', ref: failed ? b.failed : b.clear, at: from, end: R1 != null && R1 > from + 2 && R1 < s.end ? R1 + 0.3 : Infinity,
-          loop: SFX.loop, live: heard ? st.live : st.live / 2, fo: 0.5 });
-      }
+      if (from < s.end - 1) out.push({ kind: 'bgm', file: failed ? 'failed' : 'clear', name: failed ? 'FAILED' : 'CLEAR', at: from, end: R1 != null && R1 > from + 2 && R1 < s.end ? R1 + 0.3 : Infinity, heard: !!heard });
     }
+    return out;
+  }
+  // a song's sounds for export.js: { list: [{ key, ref, at, end, loop, len, live, fo }], gain } (recording time). Under
+  // the jingle the recording goes down to half of `live` — the phone hears the arcade there, as loud as the song —
+  // and so it does under a result's music that wasn't heard; the others at `live`
+  async function sfxOf(s, st, b) {
+    await cuesOf(s, b);
+    const list = cuePlan(s, b).map((c) => ({ key: `circle/${c.file}`, ref: b[c.file], at: c.at, end: c.end, live: c.kind === 'jingle' || !c.heard ? st.live / 2 : st.live, fo: c.kind === 'bgm' ? 0.5 : 0.05,
+      ...(c.kind === 'bgm' ? { loop: SFX.loop, len: 2 * SFX.loop } : {}) }));
     if (!list.length) return null;
-    // (without a clean audio to go by, how loud the game is here: the recording's loudness over the play, against a
-    // song's at the game's level — the library's copies are 0.24–0.30 rms)
+    // (as loud as the game plays its songs on this recording: the play's level over what a song is at the game's own
+    // level — the library's copies are 0.24–0.30 rms; export.js takes the clean audio's gain instead when that's the
+    // library's copy)
     const pa = s.play && s.play.cut != null ? s.play.cut : s.start, pb = s.play && s.play.end != null ? s.play.end : s.end;
     return { list, gain: recRms(s.rec, pa, pb) / SFX.songRms };
   }
@@ -1998,6 +2318,8 @@
     const slots = kop ? kop.slots.map((g) => entryOf(g.plays[0])) : [];
     const best = kop ? kop.slots.map(() => null) : [], tries = kop ? kop.slots.map(() => 0) : [];
     const fx = st.sfx ? await sfxBlobs() : null;
+    // (the recording's jingle is the one heard best over all its songs: each asked first)
+    if (fx) for (const r of new Set(list.map((s) => s.rec))) for (const s of songsOf(r)) await cuesOf(s, fx);
     let sum = 0, lastFrom = 0;
     for (let k = 0; k < n; k++) {
       const s = list[k], e = entries[k], it = { kind: 'clip', file: s.rec.file, start: s.start, end: s.end, mix: mixOf(s, st) };
@@ -2055,7 +2377,7 @@
   $('#runAll').addEventListener('click', async () => {
     const st = settings(), film = st.mode !== 'each', list = film ? filmList(chosen(), st) : chosen();
     if (!list.length || S.running) return;
-    if (st.mode === 'kop' && !list.some((s) => achOf(s) != null)) { toast('還沒有任何一首有達成率：在歌曲資訊（✎）填上，才能算總分'); return; }
+    if (st.mode === 'kop' && !list.some((s) => achOf(s) != null)) { toast('還沒有任何一首有達成率：回「編輯」在歌曲資訊填上，才能算總分'); return; }
     const names = film ? [filmName(list)] : namesFor(list);
     // Chrome, Edge: straight to disk (one output: where to save it; several: a folder), so nothing big sits in memory
     let dir = null, handle = null;
@@ -2079,10 +2401,11 @@
         // what each output is made of (the cards drawn here, with this page's fonts)
         const jobs = [];
         for (const j of S.queue) {
+          if (S.stop) break;
           const { items, size } = await itemsFor(j.songs, st, film);
           jobs.push({ id: j.id, name: j.name, handle: j.handle || undefined, items, opts: { fade: st.fade, maxShort: st.maxShort, keepHdr: st.keepHdr && !drawsOn(st, j.songs), live: st.live, size } });
         }
-        await exportJobs(jobs);
+        if (!S.stop) await exportJobs(jobs);
       }
       // the files made for outputs that didn't get done (failed, stopped, never started) go again
       for (const j of S.queue) {

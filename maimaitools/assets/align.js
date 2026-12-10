@@ -7,8 +7,9 @@
        of 6 s windows across the overlap whose own best lag is this one; cover: the agreeing windows' length over the
        shorter of the two (the same song ≳ 0.4, another song ≲ 0.1).
      MaiAlign.refTimeOf(r, t), recTimeOf(r, τ): one clock in the other's terms.
-     MaiAlign.locate(rec, ref) → { at, snr } | null: where a short sound (the game's result music) starts in a short
-       stretch of the recording — a whitened cross-correlation; see there.
+     MaiAlign.locate(rec, ref, lo, hi) → { at, snr } | null: where a short sound (the game's result music, a jingle)
+       starts in a short stretch of the recording — a whitened cross-correlation; see there. lo, hi (seconds into rec):
+       only a start between them counts (the noise it's measured against is still every lag's).
    How: the onset strength of each (the positive change of a 40-band log-mel spectrum every 10 ms, minus its own
    1 s moving mean) cross-correlated over every lag (FFT); the four strongest lags, each judged by how many 6 s
    windows agree with it within 20 ms (the arcade's noise, the taps and the crowd make single windows unreliable;
@@ -220,7 +221,7 @@ const MaiAlign = (() => {
   // snr } | null. The cross-correlation with the spectrum whitened, 150–6000 Hz (GCC-PHAT): every frequency counts
   // alike, so the arcade's bass doesn't drown the sound's own pattern. snr: the peak over the median |correlation| —
   // the cabinet's own copy of a 10 s sound gave 12–25 on the user's recordings, a stretch without it never over 8.
-  function locate(rec, ref) {
+  function locate(rec, ref, lo, hi) {
     const L = rec.length - ref.length + 1;
     if (L < 2 || ref.length < SR) return null;
     let n = 1;
@@ -237,9 +238,10 @@ const MaiAlign = (() => {
       ar[k] = xr; ai[k] = xi;
     }
     fft(ar, ai, true);
-    let best = 0;
+    const i0 = lo == null ? 0 : Math.max(0, Math.min(L - 1, Math.round(lo * SR))), i1 = hi == null ? L - 1 : Math.max(i0, Math.min(L - 1, Math.round(hi * SR)));
+    let best = i0;
     const mag = new Float32Array(L);
-    for (let i = 0; i < L; i++) { mag[i] = Math.abs(ar[i]); if (ar[i] > ar[best]) best = i; }
+    for (let i = 0; i < L; i++) { mag[i] = Math.abs(ar[i]); if (i >= i0 && i <= i1 && ar[i] > ar[best]) best = i; }
     const med = mag.sort()[L >> 1] || 1e-12;
     // (between samples: a parabola through the peak and its neighbours)
     let d = 0;
@@ -333,18 +335,22 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     const d = e.data || {};
     try {
       if (d.kind === 'lock') {
-        // which of the sounds starts in [from, to − len] of the recording, and where (by its first len seconds)
+        // which of the sounds starts in [from, to − len] of the recording, and where (by its first len seconds) — the
+        // best of them, and each one's own (all); near: where each is expected (± tol s), and only looked for there
         const rec = await mono16k(d.file, d.from, d.to, 0.03, true), t0 = Math.max(0.03, d.from || 0);
         let best = null, other = 0;
+        const all = [], tol = d.tol || 0.12;
         for (let k = 0; k < d.refs.length; k++) {
           const key = `${d.keys[k]}|${d.len}`;
           if (!refsDone.has(key)) refsDone.set(key, await mono16k(d.refs[k], 0, d.len, 0, true));
-          const r = MaiAlign.locate(rec, refsDone.get(key));
+          const want = d.near && d.near[k] != null ? d.near[k] - t0 : null;
+          const r = want == null ? MaiAlign.locate(rec, refsDone.get(key)) : MaiAlign.locate(rec, refsDone.get(key), want - tol, want + tol);
+          all.push(r ? { at: t0 + r.at, snr: r.snr } : null);
           if (!r) continue;
           if (!best || r.snr > best.snr) { if (best) other = best.snr; best = { at: t0 + r.at, snr: r.snr, k }; } else other = Math.max(other, r.snr);
         }
         if (best) best.other = other;
-        self.postMessage({ id: d.id, type: 'done', result: best });
+        self.postMessage({ id: d.id, type: 'done', result: best, all });
         return;
       }
       // (the clean audio from its very start: its time 0 is what the offset is about)

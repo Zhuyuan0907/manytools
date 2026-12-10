@@ -217,10 +217,12 @@ importScripts('/video/lib/mediabunny.min.js');
     for (let i = i0; i < i1; i += 4) { s += ref.L[i] * ref.L[i] + ref.R[i] * ref.R[i]; n += 2; }
     const refRms = Math.sqrt(s / Math.max(1, n)) || 1e-3;
     const gain = clamp((mix.recRms || 0.1) / refRms, 0.05, 8);
-    return { ...mix, ref, refAt, gain, rate, live: clamp(mix.live == null ? 0.5 : mix.live, 0, 1) };
+    return { ...mix, ref, refAt, gain, rate, da: mix.a, live: clamp(mix.live == null ? 0.5 : mix.live, 0, 1) };
   }
   // the game's sounds decoded at the mixing rate: once (a film lays the same ones over every song); as loud as the clean
-  // audio is made (the phone's level of the game's), or the page's estimate without one
+  // audio is made when that's the game's own copy of the song (the phone's level of the game's — another copy, a quiet
+  // file of the user's, says nothing of it), else the page's estimate. A looped one is as long as the page says (len):
+  // the decoder also hands over the encoder's padding after it, 12 ms that would be played at every turn
   const sfxDecoded = new Map();
   async function prepareSfx(fx, m, rate) {
     if (!fx || !fx.list || !fx.list.length) return null;
@@ -230,10 +232,13 @@ importScripts('/video/lib/mediabunny.min.js');
       if (!sfxDecoded.has(key)) sfxDecoded.set(key, decodeAll(x.ref, rate).catch(() => null));
       const d = await sfxDecoded.get(key);
       if (!d) continue;
-      const dur = d.L.length / rate, loop = x.loop > 0 && x.loop < dur ? x.loop : 0;
+      const dur = Math.min(d.L.length / rate, x.len > 0 ? x.len : Infinity), loop = x.loop > 0 && x.loop < dur ? x.loop : 0;
       list.push({ L: d.L, R: d.R, at: x.at, end: loop ? x.end : Math.min(x.end, x.at + dur), dur, loop, fo: Math.max(0.01, x.fo || 0.05), live: clamp(x.live == null ? 0.5 : x.live, 0, 1) });
     }
-    return list.length ? { list, rate, gain: m ? m.gain : clamp(fx.gain || 0.3, 0.02, 8) } : null;
+    // (a sound ending just before the clean audio starts — the jingle: the recording stays down from the one to the
+    // other, instead of the arcade swelling back for the second between them)
+    if (m) for (const x of list) if (x.end > m.a - 3 && x.end < m.a + 0.5 && x.at < m.da) m.da = x.at;
+    return list.length ? { list, rate, gain: m && m.game ? m.gain : clamp(fx.gain || 0.3, 0.02, 8) } : null;
   }
   // the clean audio and the game's sounds added into a stretch of the recording's sound (planar, rate), its first frame
   // at recording time t0 (each read at its own rate: the two needn't be the same)
@@ -243,7 +248,7 @@ importScripts('/video/lib/mediabunny.min.js');
     for (let i = 0; i < n; i++) {
       const t = t0 + i / rate;
       // (how far the recording goes down: to `live` under the clean audio and under each sound)
-      let duck = m ? (1 - m.live) * smooth(Math.min((t - m.a + 0.2) / 0.6, (m.b + 0.2 - t) / 0.6)) : 0;
+      let duck = m ? (1 - m.live) * smooth(Math.min((t - m.da + 0.2) / 0.6, (m.b + 0.2 - t) / 0.6)) : 0;
       for (const x of sx) { const w = (1 - x.live) * smooth(Math.min((t - x.at + 0.2) / 0.4, (x.end + 0.2 - t) / 0.4)); if (w > duck) duck = w; }
       let a = L[i] * (1 - duck), b = R[i] * (1 - duck);
       const inside = m ? smooth(Math.min((t - m.a) / ramp, (m.b - t) / ramp)) : 0;   // 0 outside the span, 1 inside it
@@ -301,13 +306,18 @@ importScripts('/video/lib/mediabunny.min.js');
       const edge = F > 0 && (t0 < F || next > D - F);
       const C = Math.max(2, ch), out = new Float32Array(n * C);
       for (let c = 0; c < C; c++) s.copyTo(out.subarray(c * n, (c + 1) * n), { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' });
-      if (m || fx) mixInto(out.subarray(0, n), out.subarray(n, 2 * n), n, sr, start + t0, m, fx);
-      if (edge) {
+      // (what's laid over it, and the fades: on the samples, and on the silence a gap before them is filled with)
+      const shape = (p, len, at, fades) => {
+        if (m || fx) mixInto(p.subarray(0, len), p.subarray(len, 2 * len), len, sr, start + at, m, fx);
+        if (!fades) return;
         for (let c = 0; c < C; c++) {
-          const p = out.subarray(c * n, (c + 1) * n);
-          for (let i = 0; i < n; i++) { const t = t0 + i / sr, x = Math.min(1, Math.max(0, t / F), Math.max(0, (D - t) / F)); if (x < 1) p[i] *= smooth(x); }
+          const q = p.subarray(c * len, (c + 1) * len);
+          for (let i = 0; i < len; i++) { const t = at + i / sr, x = Math.min(1, Math.max(0, t / F), Math.max(0, (D - t) / F)); if (x < 1) q[i] *= smooth(x); }
         }
-      }
+      };
+      shape(out, n, t0, edge);
+      let hole = null;
+      if (gap > 0 && (m || fx)) { hole = new Float32Array(gap * C); shape(hole, gap, t0 - gap / sr, F > 0); }
       if (!buf || buf.length !== C * 1024) { buf = new Float32Array(C * 1024); have = 0; }
       const done = [];
       const put = (src, len) => {
@@ -321,7 +331,7 @@ importScripts('/video/lib/mediabunny.min.js');
           }
         }
       };
-      if (gap > 0) put(null, gap);
+      if (gap > 0) put(hole, gap);
       put(out, n);
       return done.length ? done : null;
     };
@@ -596,8 +606,9 @@ importScripts('/video/lib/mediabunny.min.js');
       })();
       const audio = (async () => {
         const track = await soundOf(s, true);
-        if (!track) return silence(D);
-        const inRate = await track.getSampleRate(), m = await prepareMix(it.mix, RATE), fx = await prepareSfx(it.sfx, m, RATE);
+        // (no sound of its own: silence — under what's laid over it, if anything is)
+        if (!track && !it.mix && !it.sfx) return silence(D);
+        const inRate = track ? await track.getSampleRate() : RATE, m = await prepareMix(it.mix, RATE), fx = await prepareSfx(it.sfx, m, RATE);
         const rsL = resampler(inRate, RATE), rsR = resampler(inRate, RATE);
         let placed = 0, next = start; // output frames written; the recording time the next input sample should be at
         const want = Math.round(D * RATE);
@@ -614,7 +625,7 @@ importScripts('/video/lib/mediabunny.min.js');
           placed += n;
         };
         const feed = async (l, r, n) => { if (rsL) await emit(rsL(l, n), rsR(r, n)); else await emit(l.slice(0, n), r.slice(0, n)); };
-        for await (const smp of new MB.AudioSampleSink(track).samples(start, end)) {
+        for await (const smp of track ? new MB.AudioSampleSink(track).samples(start, end) : []) {
           if (halted()) { smp.close(); throw new Canceled(); }
           const n = smp.numberOfFrames, ch = smp.numberOfChannels;
           if (!n || smp.sampleRate !== inRate) { smp.close(); continue; }
@@ -632,7 +643,7 @@ importScripts('/video/lib/mediabunny.min.js');
           if (placed >= want) break;
         }
         // the end: exactly the clip's length (the resampler's tail, or silence)
-        if (placed < want) { const z = want - placed; await emit(new Float32Array(z), new Float32Array(z)); }
+        while (placed < want) { if (halted()) throw new Canceled(); const z = Math.min(RATE, want - placed); await emit(new Float32Array(z), new Float32Array(z)); }
       })();
       await Promise.all([video, audio]);
       T += D;

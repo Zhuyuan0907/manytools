@@ -8,8 +8,16 @@
    → page { type: 'song', id, info } · { type: 'progress', p } · { type: 'done' } · { type: 'error', message }
    info: { jk: [{ k, r, track, result }] (best first; k = the jacket's index), diff, type ('dx' | 'std' | null),
            ach: { value, text, conf, votes } | null, crop: ImageBitmap (the number as the screen showed it) | null,
+           res: { counts: { cp, p, great, good, miss } | null, total (the chart's notes), combo (the MAX COMBO), dx,
+                  dxMax (the でらっくスコア and its maximum), best (MY BEST), delta (null: not read yet), newRecord,
+                  track (1…), clear (true | null: never false), checks: { sum, dx, best, record }, sure } | null
+                  (the result screen's other numbers, several frames' put together — MaiScreen.resultOf; each null
+                  where unread. checks: the screen's own sums — the counts add up to the notes, they make the
+                  でらっくスコア, NEW RECORD goes with a MY BEST below the achievement — true, false, or null when a
+                  part wasn't read; sure: the counts are checked, sum and dx. The combo and MY BEST aren't part of it),
            screen: whether the screen was found at all, bright: found only by a bright screen's edge (no ring: a guess),
-           sides: [left, right] (two players: each one's { diff, type, ach, crop, screen }; the fields above are `me`'s) }
+           sides: [left, right] (two players: each one's { diff, type, ach, res, crop, screen }; the fields above are
+                  `me`'s) }
    Which frames: the screen's ring is read from the quiet moments at the start of the play (no notes yet) and at its
    end (after the last note); the track start screen just before the first, the result screen just after the second.
    The frames at those times, decoded from the key frame before each. Every screen found is tried — the play's start,
@@ -98,7 +106,7 @@ importScripts('/video/lib/mediabunny.min.js');
       // one player's screens (the candidates found) read: the track start screen by the one whose best jacket matches
       // best, the result by the one whose reading the most later frames agree on
       const readWith = async (cands, trackImgs, resImgs, refsUsed) => {
-        const scores = new Map(), diffs = [], types = [], out = { scores, diff: null, type: null, ach: null, crop: null, byRef: false, screen: cands.length > 0 };
+        const scores = new Map(), diffs = [], types = [], out = { scores, diff: null, type: null, ach: null, res: null, crop: null, byRef: false, screen: cands.length > 0 };
         const addScores = (list, where) => { for (const x of list) { const c = scores.get(x.k) || { k: x.k, track: 0, result: 0 }; c[where] = Math.max(c[where], x.r); scores.set(x.k, c); } };
         // (each screen found again by its round edge first: a phone in the hand moves between the play and these)
         let bestT = null;
@@ -142,6 +150,10 @@ importScripts('/video/lib/mediabunny.min.js');
             out.ach = { value: +text, text, conf: Math.max(...same.map((r) => r.conf)), votes: same.length, of: late.length };
             const pic = S.warp(last.img, last.H, [-1.06, -0.48, 0.24, -0.19], 300);
             try { out.crop = await createImageBitmap(new ImageData(pic.data, pic.width, pic.height)); } catch {}
+            // the screen's other numbers — the judgment counts, the combo, the でらっくスコア, MY BEST: each frame's
+            // read (the table comes in a moment after the achievement, its score still counting up), then put
+            // together and checked by the screen's own sums
+            try { out.res = S.resultOf(bestR.hs.map(([img, Hr]) => S.resultStats(img, Hr, !!bestR.g.mirrored)), text); } catch {}
           }
         }
         out.byRef = (bestT && refsUsed.includes(bestT.g)) || (bestR && bestR.score > 0 && refsUsed.includes(bestR.g)) || false;
@@ -197,8 +209,8 @@ importScripts('/video/lib/mediabunny.min.js');
           const all = new Map();
           for (const r of read) for (const c of r.scores.values()) { const x = all.get(c.k) || { k: c.k, track: 0, result: 0 }; x.track = Math.max(x.track, c.track); x.result = Math.max(x.result, c.result); all.set(c.k, x); }
           const me = read[duoMe] || read[0];
-          info = { jk: jacketsOf(all), diff: me.diff, type: me.type, ach: me.ach, crop: me.crop, screen: read.some((r) => r.screen), byRef: false,
-            sides: read.map((r) => ({ diff: r.diff, type: r.type, ach: r.ach, crop: r.crop, screen: r.screen })) };
+          info = { jk: jacketsOf(all), diff: me.diff, type: me.type, ach: me.ach, res: me.res, crop: me.crop, screen: read.some((r) => r.screen), byRef: false,
+            sides: read.map((r) => ({ diff: r.diff, type: r.type, ach: r.ach, res: r.res, crop: r.crop, screen: r.screen })) };
         } else {
           const gStart = screenOf(await frames(track, startTs, W, H));
           const gEnd = screenOf(await frames(track, endTs, W, H));
@@ -211,7 +223,7 @@ importScripts('/video/lib/mediabunny.min.js');
           // (no ring anywhere — a player who keeps the movie on: the bright screens' own round edge, a guess)
           if (!cands.length) { cands = [...trackImgs, ...resImgs.slice(0, 2)].map((img) => S.brightScreen(img)).filter(Boolean); bright = cands.length > 0; }
           const r = await readWith(cands, trackImgs, resImgs, gRefs);
-          info = { jk: jacketsOf(r.scores), diff: r.diff, type: r.type, ach: r.ach, crop: r.crop, screen: r.screen, byRef: r.byRef, bright };
+          info = { jk: jacketsOf(r.scores), diff: r.diff, type: r.type, ach: r.ach, res: r.res, crop: r.crop, screen: r.screen, byRef: r.byRef, bright };
         }
         const crops = [info.crop, ...(info.sides || []).map((x) => x.crop)].filter((c, i, l) => c && l.indexOf(c) === i);
         self.postMessage({ type: 'song', id: s.id, info }, crops);

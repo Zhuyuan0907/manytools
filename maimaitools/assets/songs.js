@@ -4,7 +4,8 @@
    and its straight-through download — the page never talks to YouTube itself).
      MaiSongs.load() → Promise<{ songs, jackets }> (once)       MaiSongs.descriptors() → Promise<{ n, data }>
      MaiSongs.search(text, n) → [song…]                          MaiSongs.byJacket(k) → [song…]
-     MaiSongs.sheet(song, type, diff) → { type, diff, level, internal, intl } | null
+     MaiSongs.sheet(song, type, diff) → { type, diff, level, internal, intl, notes (0: not known) } | null
+     MaiSongs.sheets(song) → every chart of it, the same way
      MaiSongs.jacketUrl(song) · MaiSongs.rank(achievement) · MaiSongs.DIFF
      MaiSongs.library(song, type) → Promise<[{ id, title, channel, kind: 'lib' }]>   (the library's copies, best first)
      MaiSongs.sources(song, seconds) → Promise<[{ id, title, channel, dur, kind }]>   (YouTube's uploads, best first)
@@ -60,9 +61,10 @@ const MaiSongs = (() => {
   }
   const byJacket = (k) => (list ? list.songs.filter((s) => s.j === k) : []);
   const byId = (id) => (list ? list.songs[id] || null : null);
+  const sheets = (song) => (song ? song.s.map(([t, d, level, internal, intl, notes]) => ({ type: t, diff: d, level, internal, intl, notes: notes || 0 })) : []);
   function sheet(song, type, diff) {
     if (!song) return null;
-    const all = song.s.map(([t, d, level, internal, intl]) => ({ type: t, diff: d, level, internal, intl }));
+    const all = sheets(song);
     return all.find((x) => x.diff === diff && (!type || x.type === type)) || all.find((x) => x.diff === diff) || null;
   }
   const jacketUrl = (song) => (song && list ? API + 'jacket/' + list.jackets[song.j] : '');
@@ -138,6 +140,6 @@ const MaiSongs = (() => {
     return new Blob([b], { type: 'audio/mp4' });
   }
 
-  return { DIFF, ORDER, load, descriptors, search, byJacket, byId, sheet, jacketUrl, rank, library, sources, audio, fold, get list() { return list; } };
+  return { DIFF, ORDER, load, descriptors, search, byJacket, byId, sheet, sheets, jacketUrl, rank, library, sources, audio, fold, get list() { return list; } };
 })();
 self.MaiSongs = MaiSongs;

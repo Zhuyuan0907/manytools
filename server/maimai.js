@@ -3,7 +3,7 @@
    list of every maimai でらっくす song with its charts and levels; the same data its site uses), fetched once a day;
    the jackets are kept here, and from each a tiny picture of it (16×16, each colour z-scored) that the page's
    screen reader matches a jacket seen on the cabinet's screen against.
-     GET /maimai/api/songs              → { at, v, jackets: [name…], songs: [{ id, t, a, j, b, v, c, s: [[type, diff, level, internal, intl]…] }] }
+     GET /maimai/api/songs              → { at, v, jackets: [name…], songs: [{ id, t, a, j, b, v, c, s: [[type, diff, level, internal, intl, notes]…] }] }
      GET /maimai/api/jackets.bin?v=<v>  → that list's descriptors, in the order of its jackets: 16×16×3 Int8 (z × 32)
      GET /maimai/api/jacket/<name>      → the jacket (PNG or JPEG, 190×190; only names in the list)
    A new list goes out together with its descriptors (the page asks for the ones of the list it has: `v`); the one
@@ -38,17 +38,19 @@ const AS = process.getuid && process.getuid() === 0 ? { uid: 65534, gid: 65534 }
 let pub = null, prev = null, refreshing = null;
 
 // arcade-songs' data → what the page needs: titles, artists, jackets, BPM, version, category, every chart's type
-// (dx / std / utage), difficulty, level ("14+"), internal level and whether the international version has it
+// (dx / std / utage), difficulty, level ("14+"), internal level, whether the international version has it, and how
+// many notes it has (0 when the list doesn't say: the result screen's own count is checked against it)
 // (anything not shaped like that is left out: the data comes from another site)
 function compact(d) {
   const str = (x) => (typeof x === 'string' ? x : '');
+  const notesOf = (x) => { const n = x.noteCounts && +x.noteCounts.total; return n > 0 && n < 1e5 ? Math.round(n) : 0; };
   const all = d && Array.isArray(d.songs) ? d.songs.filter((s) => s && typeof s === 'object') : [];
   const jackets = [...new Set(all.map((s) => s.imageName).filter((n) => typeof n === 'string' && NAME.test(n)))];
   const at = new Map(jackets.map((n, i) => [n, i]));
   const songs = all.filter((s) => str(s.title) && at.has(s.imageName)).map((s, id) => ({
     id, t: s.title, a: str(s.artist), j: at.get(s.imageName), b: +s.bpm || 0, v: str(s.version), c: str(s.category),
     s: (Array.isArray(s.sheets) ? s.sheets : []).filter((x) => x && str(x.type) && str(x.difficulty))
-      .map((x) => [str(x.type), str(x.difficulty), str(x.level), +x.internalLevelValue || 0, x.regions && x.regions.intl ? 1 : 0]),
+      .map((x) => [str(x.type), str(x.difficulty), str(x.level), +x.internalLevelValue || 0, x.regions && x.regions.intl ? 1 : 0, notesOf(x)]),
   }));
   return { at: d && typeof d.updateTime === 'string' ? d.updateTime : null, jackets, songs };
 }
@@ -233,9 +235,11 @@ async function libAudio(base, id) {
   if (k && Date.now() - k.at < 12 * HOUR && fresh(k.file)) return k.file;
   if (making.has(id)) return making.get(id);
   const p = (async () => {
-    let src = null, tmp = null;
-    await slot();
+    let src = null, tmp = null, got = false;
     try {
+      // (inside the try: turned away when too many wait, the song must not stay "being made" for good)
+      await slot();
+      got = true;
       const r = await fetch(`${base}/api/songs/${id}/audio`, { redirect: 'error', signal: AbortSignal.timeout(90e3) });
       if (!r.ok) throw Object.assign(new Error(`${r.status}`), { status: r.status === 404 ? 404 : 502 });
       const tag = (r.headers.get('etag') || '').replace(/\W/g, '').slice(0, 64) || crypto.randomBytes(8).toString('hex');
@@ -263,7 +267,7 @@ async function libAudio(base, id) {
       return out;
     } finally {
       for (const f of [src, tmp]) if (f) fs.rm(f, { force: true }, () => {});
-      unslot();
+      if (got) unslot();
       making.delete(id);
     }
   })();
@@ -331,9 +335,10 @@ function audioRoute(req, res, what, { send, HEADERS }) {
     const q = new URL(req.url, 'http://x').searchParams;
     if (!base) return send(res, 200, { list: [] });
     if (!allow(who.key, 'find', 120)) return send(res, 429, { error: '查太多次了，休息幾分鐘再試' });
-    // (the best one's sound made at once: the page asks for it next, or soon — the library is slow to send it)
+    // (the best one's sound made at once: the page asks for it next, or soon — the library is slow to send it; counted
+    // apart from the downloads themselves, or a session's songs would each cost two of those)
     libFind(base, (q.get('t') || '').slice(0, 200), (q.get('a') || '').slice(0, 200), q.get('type') === 'dx' ? 'dx' : 'std')
-      .then((list) => { send(res, 200, { list }); if (list.length && allow(who.key, 'audio', 60)) libAudio(base, list[0].id).catch(() => {}); })
+      .then((list) => { send(res, 200, { list }); if (list.length && allow(who.key, 'warm', 60)) libAudio(base, list[0].id).catch(() => {}); })
       .catch(() => send(res, 502, { error: '曲庫沒有回應，晚點再試' }));
     return;
   }

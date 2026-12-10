@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#1e1e1e">
 <title>ZhuyuanLoveMaimai・maimai 剪輯</title>
 <meta name="description" content="ZhuyuanLoveMaimai：把打 maimai 錄的整段毛片丟進來（或貼 YouTube 直播存檔），自動找出每一首歌、認出歌名、難度和達成率，疊上原曲，剪成一首一個檔案、把幾首合成一部，或做成 KOP 影片：每首取最好的一次算總分。影片只在你的電腦裡處理。">
 <meta property="og:type" content="website">
@@ -18,250 +18,186 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/fonts/noto-sans-tc.css">
-<link rel="stylesheet" href="/fonts/m-plus-rounded-1c.css">
+<link rel="stylesheet" href="/fonts/source-sans-3.css">
 <link rel="stylesheet" href="assets/app.css">
 </head>
 <body>
 <div class="app">
   <header class="top">
     <a class="brand" id="brand" href="../home/index.html" title="回到 ZhuyuanTools 首頁">
-      <img class="logo" src="assets/logo.svg" alt="" width="44" height="44">
-      <span class="brand-text">
-        <span class="wordmark">Zhuyuan<span class="w-love">Love</span><span class="w-video">Maimai</span></span>
-        <span class="tagline">maimai 遊玩影片剪輯</span>
-      </span>
+      <img class="logo" src="assets/logo.svg" alt="" width="22" height="22">
+      <span class="wordmark">Zhuyuan<i>Love</i><u>Maimai</u></span>
     </a>
+    <nav class="stepper" aria-label="工作區">
+      <button type="button" data-goto="1">匯入</button>
+      <button type="button" data-goto="2">編輯</button>
+      <button type="button" data-goto="3">匯出</button>
+    </nav>
+    <p class="top-title" id="mStep" aria-hidden="true"></p>
     <p class="privacy">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
-      <span class="privacy-long">影片只在你的電腦裡處理，不會上傳到任何伺服器。</span><span class="privacy-short">不上傳</span>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>
+      <span class="privacy-long">影片只在你的電腦裡處理</span><span class="privacy-short">不上傳</span>
     </p>
   </header>
-
-  <nav class="stepper" aria-label="步驟">
-    <p class="m-step" id="mStep" aria-hidden="true"></p>
-    <ol>
-      <li><button type="button" data-goto="1"><span class="dot">1</span><span class="lbl">放入毛片</span></button></li>
-      <li><button type="button" data-goto="2"><span class="dot">2</span><span class="lbl">檢查每首歌</span></button></li>
-      <li><button type="button" data-goto="3"><span class="dot">3</span><span class="lbl">匯出</span></button></li>
-    </ol>
-  </nav>
 
   <main>
     <div id="support" class="banner" hidden></div>
 
-    <!-- ============ STEP 1 ============ -->
-    <section class="panel" id="step1" aria-labelledby="h1t">
-      <div class="hero" id="hero">
+    <!-- ============ 匯入 ============ -->
+    <section class="page imp" id="step1" aria-labelledby="h1t">
+      <div class="imp-in">
         <div class="hero-text">
-          <h2 class="hero-title" id="h1t">整段毛片丟進來，<span><em>每首歌</em>自動剪好</span></h2>
-          <p class="hero-count" id="heroCount" aria-live="polite">曲名畫面・遊玩・結算，一首一個檔案</p>
+          <h2 id="h1t">匯入毛片</h2>
+          <p class="hero-count" id="heroCount" aria-live="polite">整段錄影放進來，自動找出每一首歌</p>
         </div>
-        <div class="hero-art" aria-hidden="true">
-          <svg viewBox="0 0 300 170" width="300" height="170">
-            <g class="ha-long">
-              <rect x="6" y="14" width="288" height="52" rx="10" class="ha-page"/>
-              <path d="M18 19v6M34 19v6M50 19v6M66 19v6M82 19v6M98 19v6M114 19v6M130 19v6M146 19v6M162 19v6M178 19v6M194 19v6M210 19v6M226 19v6M242 19v6M258 19v6M274 19v6M18 55v6M34 55v6M50 55v6M66 55v6M82 55v6M98 55v6M114 55v6M130 55v6M146 55v6M162 55v6M178 55v6M194 55v6M210 55v6M226 55v6M242 55v6M258 55v6M274 55v6" class="ha-holes"/>
-              <rect x="34" y="29" width="62" height="22" rx="5" class="ha-song"/>
-              <rect x="120" y="29" width="70" height="22" rx="5" class="ha-song"/>
-              <rect x="212" y="29" width="58" height="22" rx="5" class="ha-song"/>
-            </g>
-            <g class="ha-arrows"><path d="M65 76v22M155 76v22M241 76v22"/><path d="M58 91l7 8 7-8M148 91l7 8 7-8M234 91l7 8 7-8"/></g>
-            <g class="ha-clips">
-              <g transform="translate(30 110)"><rect width="70" height="48" rx="9" class="ha-clip"/><path d="M29 15v18l15-9z" class="ha-play"/></g>
-              <g transform="translate(120 110)"><rect width="70" height="48" rx="9" class="ha-clip"/><path d="M29 15v18l15-9z" class="ha-play"/></g>
-              <g transform="translate(206 110)"><rect width="70" height="48" rx="9" class="ha-clip"/><path d="M29 15v18l15-9z" class="ha-play"/></g>
-            </g>
-          </svg>
-        </div>
-      </div>
-      <div class="panel-body step1-body">
         <label class="drop" id="drop" for="fileInput">
           <input type="file" id="fileInput" accept="video/*,.mp4,.mov,.m4v,.mkv,.webm,.3gp" multiple aria-label="選擇影片檔">
           <span class="drop-inner">
-            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="14" height="14" rx="2.5"></rect><path d="m16.5 10 5-3v10l-5-3"></path><path d="M9.5 15.5v-6"></path><path d="m7 12 2.5-2.5L12 12"></path></svg>
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="14" height="14" rx="2"></rect><path d="m16.5 10 5-3v10l-5-3"></path><path d="M9.5 15.5v-6"></path><path d="m7 12 2.5-2.5L12 12"></path></svg>
             <span class="drop-title"><span class="d-desk">把毛片拖進這裡</span><span class="d-mob">選擇毛片</span></span>
-            <span class="drop-hint"><span class="d-desk">或點一下選擇檔案・</span>手機錄的 MP4、MOV 都可以</span>
+            <span class="drop-hint"><span class="d-desk">或點一下選擇檔案・</span>MP4、MOV</span>
           </span>
         </label>
         <form class="yt" id="ytForm" novalidate hidden>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="4"></rect><path d="m10 9.5 4.5 2.5-4.5 2.5z" fill="currentColor"></path></svg>
-          <input type="url" id="ytUrl" placeholder="或貼上 YouTube 網址（不公開的直播存檔也可以）" aria-label="YouTube 網址" autocomplete="off" spellcheck="false" inputmode="url">
+          <span class="yt-lbl">YouTube</span>
+          <input type="url" id="ytUrl" placeholder="貼上網址（不公開的直播存檔也可以）" aria-label="YouTube 網址" autocomplete="off" spellcheck="false" inputmode="url">
         </form>
-        <ol class="how" aria-label="怎麼用">
-          <li><span class="how-no">1</span><b>放入毛片</b><span>整段錄影或 YouTube 直播存檔</span></li>
-          <li><span class="how-no">2</span><b>檢查每首歌</b><span>歌名、難度、達成率自動認出</span></li>
-          <li><span class="how-no">3</span><b>匯出</b><span>疊上原曲，一首一檔、合成一部或 KOP 總分</span></li>
-        </ol>
+      </div>
+      <div class="pane imp-list">
+        <div class="phead"><span class="ptab on">媒體</span><span class="phead-sub" id="note1"></span></div>
         <ol class="sources" id="sources" aria-label="已加入的影片"></ol>
       </div>
-      <div class="panel-foot">
-        <span class="foot-note" id="note1">還沒有加入影片。</span>
-        <button type="button" class="btn primary" id="next1" disabled>下一步：檢查每首歌 →</button>
+      <div class="foot">
+        <span class="foot-note"></span>
+        <button type="button" class="btn primary" id="next1" disabled>下一步：編輯</button>
       </div>
     </section>
 
-    <!-- ============ STEP 2 ============ -->
-    <section class="panel fill" id="step2" aria-labelledby="h2t" hidden>
-      <div class="panel-head slim">
-        <span class="step-no" aria-hidden="true">2</span>
-        <div class="head-text">
-          <h2 id="h2t">檢查每首歌</h2>
-          <p id="h2p">拖曳把手調整開頭和結尾，勾選要匯出的歌</p>
+    <!-- ============ 編輯 ============ -->
+    <section class="page ws" id="step2" aria-label="編輯" hidden>
+      <div class="pane songs" id="songsPane">
+        <div class="phead"><span class="ptab on" id="songsTitle">歌曲</span><span class="phead-sub" id="songsSub"></span></div>
+        <div class="recs" id="recs"></div>
+        <div class="duo" id="duoBar" hidden></div>
+        <ol class="slist" id="slist"></ol>
+        <div class="rule" id="ruleBar" hidden>
+          <span id="ruleText"></span>
+          <button type="button" class="btn small" id="ruleApply">其他首也這樣</button>
         </div>
-        <div class="recs" id="recs" aria-label="影片"></div>
+        <div class="songs-foot"><button type="button" class="btn small" id="addSong">＋ 在播放位置加一首</button></div>
       </div>
-      <div class="panel-body edit">
+
+      <div class="pane monp">
+        <div class="phead"><span class="ptab on">監看</span><span class="phead-sub" id="monTag" aria-hidden="true"></span></div>
         <div class="mon" id="mon">
           <video id="vid" playsinline preload="auto" muted></video>
           <div class="mon-fade" id="monFade" aria-hidden="true"></div>
-          <div class="mon-tag" id="monTag" aria-hidden="true"></div>
           <div class="mon-off" id="monOff" hidden><b>這個瀏覽器不能播放這支影片</b><span>仍然可以照下面的畫面調整，匯出不受影響</span></div>
         </div>
         <div class="ctl" id="ctl">
-          <button type="button" class="icon-btn play" id="playBtn" aria-label="播放" title="播放／暫停（空白鍵）"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path class="i-play" d="M7 5v14l12-7z"/><path class="i-pause" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
-          <button type="button" class="icon-btn" id="muteBtn" aria-label="開啟聲音" title="聲音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path class="i-wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="i-x" d="m16 9 6 6m0-6-6 6"/></svg></button>
-          <button type="button" class="btn small ghost clean" id="cleanBtn" aria-pressed="false" hidden><span aria-hidden="true">♪</span> 原曲</button>
           <span class="tc" id="tc">0:00.0</span>
-          <span class="ctl-gap"></span>
-          <button type="button" class="btn small ghost" id="seeStart" title="從開頭播 6 秒"><span aria-hidden="true">▶</span> 看開頭</button>
-          <button type="button" class="btn small ghost" id="seeEnd" title="播最後 6 秒"><span aria-hidden="true">▶</span> 看結尾</button>
-          <button type="button" class="btn small" id="setIn" title="把開頭設在目前位置（I）">設為開頭 <kbd>I</kbd></button>
-          <button type="button" class="btn small" id="setOut" title="把結尾設在目前位置（O）">設為結尾 <kbd>O</kbd></button>
+          <span class="ctl-mid">
+            <button type="button" class="tbtn" id="seeStart" title="從開頭播 6 秒">看開頭</button>
+            <button type="button" class="tbtn" id="setIn" title="把開頭設在目前位置（I）">設為開頭 <kbd>I</kbd></button>
+            <button type="button" class="icon-btn play" id="playBtn" aria-label="播放" title="播放／暫停（空白鍵）"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path class="i-play" d="M7 5v14l12-7z"/><path class="i-pause" d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg></button>
+            <button type="button" class="tbtn" id="setOut" title="把結尾設在目前位置（O）">設為結尾 <kbd>O</kbd></button>
+            <button type="button" class="tbtn" id="seeEnd" title="播最後 6 秒">看結尾</button>
+          </span>
+          <span class="ctl-r">
+            <button type="button" class="tbtn clean" id="cleanBtn" aria-pressed="false" hidden>成品聲音</button>
+            <button type="button" class="icon-btn" id="muteBtn" aria-label="開啟聲音" title="聲音"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path class="i-wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path class="i-x" d="m16 9 6 6m0-6-6 6"/></svg></button>
+          </span>
         </div>
-        <div class="songs" id="songsPane">
-          <div class="songs-head"><b id="songsTitle">歌曲</b><span id="songsSub"></span></div>
-          <div class="duo" id="duoBar" hidden></div>
-          <ol class="slist" id="slist" aria-label="找到的歌"></ol>
-          <div class="songs-foot">
-            <button type="button" class="link-btn" id="addSong">＋ 在播放位置加一首</button>
-          </div>
-          <div class="rule" id="ruleBar" hidden>
-            <span id="ruleText"></span>
-            <button type="button" class="btn small" id="ruleApply">其他首也這樣</button>
-          </div>
+      </div>
+
+      <aside class="pane insp" id="songCard" aria-label="歌曲資訊"></aside>
+
+      <div class="pane btm" id="btm">
+        <div class="phead">
+          <button type="button" class="ptab on" data-tab="trim" aria-pressed="true">修剪</button>
+          <button type="button" class="ptab" data-tab="sync" aria-pressed="false">對時</button>
+          <span class="btm-head" id="btmHead"></span>
         </div>
         <div class="edges" id="edges">
           <div class="edge" id="edgeIn" data-which="start">
-            <div class="edge-head"><b>開頭</b><span class="edge-time" id="inTime"></span><span class="edge-hint">放在曲名畫面出現之前</span></div>
+            <div class="edge-head"><b>開頭</b><span class="edge-time" id="inTime"></span><span class="edge-hint">曲名畫面出現之前</span></div>
             <div class="strip" id="stripIn"><canvas></canvas><i class="ph"></i><button type="button" class="handle" aria-label="開頭的位置，左右鍵微調"><span></span></button></div>
           </div>
           <div class="edge" id="edgeOut" data-which="end">
-            <div class="edge-head"><b>結尾</b><span class="edge-time" id="outTime"></span><span class="edge-hint">放在結算畫面離開之前</span></div>
+            <div class="edge-head"><b>結尾</b><span class="edge-time" id="outTime"></span><span class="edge-hint">結算畫面離開之前</span></div>
             <div class="strip" id="stripOut"><canvas></canvas><i class="ph"></i><button type="button" class="handle" aria-label="結尾的位置，左右鍵微調"><span></span></button></div>
           </div>
         </div>
-        <div class="ov" id="ov" aria-label="整支影片：點一下跳到那裡"><canvas></canvas><i class="ph"></i></div>
         <div class="tlp" id="tlPanel" role="group" aria-label="原曲對時" hidden></div>
-        <div class="scard" id="songCard" role="dialog" aria-label="歌曲資訊" hidden></div>
+        <div class="ovrow">
+          <div class="ov-lbl" aria-hidden="true"><span>影片</span><span>原曲</span><span>音效</span></div>
+          <div class="ov" id="ov" aria-label="整支影片：點一下跳到那裡"><canvas></canvas><i class="ph"></i></div>
+        </div>
       </div>
-      <div class="panel-foot">
-        <button type="button" class="btn back" data-goto="1" aria-label="上一步"><span aria-hidden="true">←</span><span class="lbl">上一步</span></button>
+
+      <div class="foot">
+        <button type="button" class="btn" data-goto="1">← 匯入</button>
         <span class="foot-note" id="note2"></span>
-        <button type="button" class="btn primary" id="next2" disabled>下一步：匯出 →</button>
+        <button type="button" class="btn primary" id="next2" disabled>下一步：匯出</button>
       </div>
     </section>
 
-    <!-- ============ STEP 3 ============ -->
-    <section class="panel" id="step3" aria-labelledby="h3t" hidden>
-      <div class="panel-head">
-        <span class="step-no" aria-hidden="true">3</span>
-        <div class="head-text">
-          <h2 id="h3t">匯出</h2>
-          <p id="h3p">每首存成一個 MP4</p>
+    <!-- ============ 匯出 ============ -->
+    <section class="page xp" id="step3" aria-label="匯出" hidden>
+      <div class="pane xset" id="xset">
+        <div class="phead"><span class="ptab on">設定</span></div>
+        <div class="xbody">
+          <div class="grp">
+            <h3>輸出</h3>
+            <label class="prow"><span class="pl">格式</span><select name="omode"><option value="each">每首一個 MP4</option><option value="one">合成一部</option><option value="kop">KOP（各取最好，算總分）</option></select></label>
+            <div id="filmSet" hidden>
+              <label class="prow"><span class="pl">標題</span><input type="text" id="ktitle" maxlength="60" placeholder="例如 KOP8 預選" autocomplete="off"></label>
+              <label class="prow" id="sessWrap" hidden><span class="pl">場次</span><select id="kopSess"></select></label>
+              <label class="prow" id="bestRow" hidden><span class="pl">放進影片</span><select name="best"><option value="on">每首最好的一次</option><option value="off" id="allLbl">全部</option></select></label>
+            </div>
+            <label class="prow" id="resSet"><span class="pl">解析度</span><select name="res"><option value="1080" selected>最高 1080p</option><option value="720">最高 720p</option><option value="0">和原本一樣</option></select></label>
+            <label class="prow"><span class="pl">淡入淡出</span><select name="fade"><option value="0.5" selected>0.5 秒</option><option value="1">1 秒</option><option value="0">不要</option></select></label>
+            <div class="prow" id="hdrSet"><span class="pl">HDR</span><select name="hdr" id="hdrSeg" aria-label="HDR"><option value="keep">保留（只淡聲音）</option><option value="sdr">轉成 SDR</option></select><span class="pnote" id="hdrTag" hidden></span><span class="pnote" id="hdrNone"></span></div>
+          </div>
+          <div class="grp">
+            <h3>畫面</h3>
+            <label class="prow"><span class="pl">歌曲資訊</span><input type="checkbox" name="badge"><span class="pnote">左上角放歌名、難度</span></label>
+            <div id="duoSet" hidden>
+              <label class="prow"><span class="pl">雙人成績</span><input type="checkbox" name="duo"><span class="pnote">出成績時並排兩位</span></label>
+              <div class="prow"><span class="pl">名字</span><input type="text" id="nameL" class="duo-name" maxlength="16" placeholder="1P" aria-label="左邊玩家的名字" autocomplete="off" spellcheck="false"><i class="duo-vs">vs</i><input type="text" id="nameR" class="duo-name" maxlength="16" placeholder="2P" aria-label="右邊玩家的名字" autocomplete="off" spellcheck="false"></div>
+            </div>
+          </div>
+          <div class="grp">
+            <h3>聲音</h3>
+            <label class="prow"><span class="pl">原曲</span><input type="checkbox" name="clean"><span class="pnote" id="cleanNote"></span></label>
+            <label class="prow" id="sfxSet"><span class="pl">遊戲音效</span><input type="checkbox" name="sfx"><span class="pnote" id="sfxNote"></span></label>
+            <label class="prow" title="原曲和遊戲音效疊上去時，錄到的聲音（打擊聲、現場）留多少"><span class="pl">現場聲音</span><input type="range" id="live" min="0" max="100" step="5" value="50" aria-label="現場聲音留多少"><b class="pval" id="liveVal">50%</b></label>
+          </div>
         </div>
       </div>
-      <div class="panel-body step3-body">
-        <div class="xset" id="xset">
-          <div class="set">
-            <span class="set-label" id="lblMode">輸出</span>
-            <div class="seg" role="radiogroup" aria-labelledby="lblMode">
-              <label><input type="radio" name="omode" value="each" checked><span>每首一個檔</span></label>
-              <label><input type="radio" name="omode" value="one"><span>合成一部</span></label>
-              <label><input type="radio" name="omode" value="kop"><span>KOP 總分</span></label>
-            </div>
+
+      <div class="pane xprev">
+        <div class="phead"><span class="ptab on">預覽</span><span class="phead-sub" id="h3p"></span></div>
+        <div class="xprev-body">
+          <canvas id="badgeCv" width="640" height="360" aria-label="畫面預覽"></canvas>
+          <div class="sum">
+            <h3>摘要</h3>
+            <ul class="plan" id="plan"></ul>
           </div>
-          <div class="set">
-            <span class="set-label"><span id="lblBadge">歌曲資訊</span><span class="tipwrap"><button type="button" class="info-btn" id="badgeInfo" aria-label="看歌曲資訊放上去的樣子" aria-describedby="badgeTip"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M12 7.2v6.2"/><circle cx="12" cy="16.6" r=".6" fill="currentColor"/></svg></button><span class="tip" id="badgeTip" role="tooltip"><canvas id="badgeCv" width="480" height="270" aria-hidden="true"></canvas><span class="tip-text" id="badgeTipText">影片左上角會放這樣的歌曲資訊</span></span></span></span>
-            <div class="seg two" role="radiogroup" aria-labelledby="lblBadge">
-              <label><input type="radio" name="badge" value="on" checked><span>放左上角</span></label>
-              <label><input type="radio" name="badge" value="off"><span>不要</span></label>
-            </div>
-          </div>
-          <div class="set">
-            <span class="set-label" id="lblClean">原曲<span class="hdr-tag" id="cleanNote"></span></span>
-            <div class="clean-row">
-              <div class="seg two" role="radiogroup" aria-labelledby="lblClean">
-                <label><input type="radio" name="clean" value="on" checked><span>疊上</span></label>
-                <label><input type="radio" name="clean" value="off"><span>不要</span></label>
-              </div>
-              <label class="live" title="原曲和遊戲音效疊上去時，錄到的聲音（打擊聲、現場）留多少"><span>現場</span><input type="range" id="live" min="0" max="100" step="5" value="50" aria-label="現場聲音留多少"><b id="liveVal">50%</b></label>
-            </div>
-          </div>
-          <div class="set film" id="filmSet" hidden>
-            <label class="set-label" for="ktitle">標題</label>
-            <div class="film-row">
-              <input type="text" id="ktitle" maxlength="60" placeholder="例如 KOP8 預選" autocomplete="off">
-              <span class="set-label sub" id="lblBest">放進影片</span>
-              <div class="seg two" id="bestSeg" role="radiogroup" aria-labelledby="lblBest">
-                <label><input type="radio" name="best" value="on" checked><span>每首最好的一次</span></label>
-                <label><input type="radio" name="best" value="off"><span id="allLbl">全部</span></label>
-              </div>
-              <label class="sess" id="sessWrap" hidden><span class="set-label sub">場次</span><select id="kopSess" aria-label="算哪一場的總分"></select></label>
-            </div>
-          </div>
-          <div class="set duo-set" id="duoSet" hidden>
-            <span class="set-label" id="lblDuo">雙人</span>
-            <div class="duo-row">
-              <div class="seg two" role="radiogroup" aria-labelledby="lblDuo">
-                <label><input type="radio" name="duo" value="on" checked><span>放兩位的成績</span></label>
-                <label><input type="radio" name="duo" value="off"><span>只放我的</span></label>
-              </div>
-              <input type="text" id="nameL" class="duo-name" maxlength="16" placeholder="1P" aria-label="左邊玩家的名字" autocomplete="off" spellcheck="false">
-              <span class="duo-vs" aria-hidden="true">VS</span>
-              <input type="text" id="nameR" class="duo-name" maxlength="16" placeholder="2P" aria-label="右邊玩家的名字" autocomplete="off" spellcheck="false">
-            </div>
-          </div>
-          <div class="set">
-            <span class="set-label" id="lblFade">淡入淡出</span>
-            <div class="seg" role="radiogroup" aria-labelledby="lblFade">
-              <label><input type="radio" name="fade" value="0.5" checked><span>0.5 秒</span></label>
-              <label><input type="radio" name="fade" value="1"><span>1 秒</span></label>
-              <label><input type="radio" name="fade" value="0"><span>不要</span></label>
-            </div>
-          </div>
-          <div class="set" id="hdrSet">
-            <span class="set-label" id="lblHdr">HDR<span class="hdr-tag" id="hdrTag" hidden></span></span>
-            <div class="seg two" id="hdrSeg" role="radiogroup" aria-labelledby="lblHdr">
-              <label><input type="radio" name="hdr" value="keep"><span>保留</span></label>
-              <label><input type="radio" name="hdr" value="sdr" checked><span>轉成 SDR</span></label>
-            </div>
-            <span class="hdr-none" id="hdrNone" hidden></span>
-          </div>
-          <div class="set" id="resSet">
-            <span class="set-label" id="lblRes">解析度</span>
-            <div class="seg" role="radiogroup" aria-labelledby="lblRes">
-              <label><input type="radio" name="res" value="1080" checked><span>1080p</span></label>
-              <label><input type="radio" name="res" value="720"><span>720p</span></label>
-              <label><input type="radio" name="res" value="0"><span>原始</span></label>
-            </div>
-          </div>
-          <div class="set" id="sfxSet" title="影片開頭疊上 TRACK 畫面的開場音樂，結算時疊上結算畫面的音樂">
-            <span class="set-label" id="lblSfx">遊戲音效<span class="hdr-tag" id="sfxNote"></span></span>
-            <div class="seg two" role="radiogroup" aria-labelledby="lblSfx">
-              <label><input type="radio" name="sfx" value="on" checked><span>開頭和結算</span></label>
-              <label><input type="radio" name="sfx" value="off"><span>不要</span></label>
-            </div>
-          </div>
-          <ul class="plan" id="plan"></ul>
         </div>
-        <div class="overall-row" id="overallRow" hidden><div class="overall" id="overall"></div><button type="button" class="link-btn stop" id="stopRun">停止匯出</button></div>
-        <ol class="outputs" id="rlist" aria-label="要匯出的歌"></ol>
       </div>
-      <div class="panel-foot">
-        <button type="button" class="btn back" id="back3" data-goto="2" aria-label="回去調整"><span aria-hidden="true">←</span><span class="lbl">回去調整</span></button>
-        <span class="foot-note" id="note3"></span>
-        <button type="button" class="btn restart" id="restart" hidden><span aria-hidden="true">↺</span> 換一支毛片</button>
-        <button type="button" class="btn primary" id="runAll" disabled>開始匯出 →</button>
+
+      <div class="pane xq">
+        <div class="phead"><span class="ptab on">輸出</span><span class="phead-sub" id="note3"></span></div>
+        <div class="overall-row" id="overallRow" hidden><div class="overall" id="overall"></div><button type="button" class="btn small" id="stopRun">停止</button></div>
+        <ol class="outputs" id="rlist" aria-label="要匯出的檔案"></ol>
+      </div>
+
+      <div class="foot">
+        <button type="button" class="btn" id="back3" data-goto="2">← 編輯</button>
+        <span class="foot-note"></span>
+        <button type="button" class="btn" id="restart" hidden>換一支毛片</button>
+        <button type="button" class="btn primary" id="runAll" disabled>匯出</button>
       </div>
     </section>
   </main>
