@@ -11,14 +11,18 @@
      stereo (Mediabunny's WebAssembly encoder where the browser has none: Firefox, Chrome on Linux).
    The clean audio (the song's game-size recording, aligned by align.js): under the play only — from where both have it
    to where either stops — at the loudness the phone heard the song, the recording's own sound turned down to `live`
-   (the taps, the crowd) and back up around it; 0.4 s ramps, a soft limit at the top. Only the recording's date goes
-   into the files, never the phone's location.
+   (the taps, the crowd) and back up around it; 0.4 s ramps, a soft limit at the top. The game's own sounds (sfx: the
+   track start screen's jingle, the result's music, looped) the same way where the page put them — as loud against
+   the song as the game plays them (their files are kept at the game's own level), the recording turned down under
+   each to its own `live`. Only the recording's date goes into the files, never the phone's location.
    Each output is written where the page says: the file it chose (Chrome, Edge), else the browser's private files
    (OPFS, folder 'maimai-out'), else memory; it never leaves the computer.
    page → { jobs: [{ id, name, handle?, items, opts }] } · { cancel: true } · { clean: true } · { clean: [entry…] }
-     items: [{ kind: 'clip', file, start, end, badge?, hud?, vs?, mix?, finale?, fadeOut? } | { kind: 'card', dur, bmp, total? }]
+     items: [{ kind: 'clip', file, start, end, badge?, hud?, vs?, mix?, sfx?, finale?, fadeOut? } | { kind: 'card', dur, bmp, total? }]
      opts: { fade, maxShort, keepHdr, live, size?: { w, h }, fps? }
      badge: { bmp, x, y, t0 } · vs: { bmp, x, y, at } (two players' results) · mix: { ref (Blob), offset, drift, mid, a, b, recRms }
+     sfx: { gain (without a mix: the game's level → the recording's), list: [{ key, ref (Blob), at (recording time of its
+       start), end, loop? (s: past its end it goes on from end − loop), live, fo (its fade at end) }] }
      hud: { before, after, plus, x, y, px, py, at, from, to, atlas } (a film's total: panel bitmaps, the number drawn)
      finale: { at, in, bmp, total: { atlas, from, to, dur, x, y, h } } (a KOP's close over its last clip: from `at` the
        picture turns grey over `in` seconds, the card and the total panel go, the summary comes — its total counting
@@ -168,7 +172,10 @@ importScripts('/video/lib/mediabunny.min.js');
       return Float32Array.from(out);
     };
   }
-  // a whole sound (the clean audio) as two channels at a rate
+  // a whole sound (the clean audio, the game's sounds) as two channels at a rate, from its time 0: before it is an AAC
+  // encoder's priming (1024 samples), which the file says to skip by stamping its first packet before 0 — kept,
+  // everything laid over the recording came 21–23 ms late (align.js's decoding starts at 0, as here), and WebKit's
+  // decoder, handed that packet first, dies (Playwright's on Linux; iPhone files are opened from 30 ms for the same)
   async function decodeAll(blob, rate) {
     const input = new MB.Input({ source: new MB.BlobSource(blob), formats: MB.ALL_FORMATS });
     try {
@@ -176,14 +183,14 @@ importScripts('/video/lib/mediabunny.min.js');
       if (!t) throw new Error('這個瀏覽器解不開原曲的聲音');
       const inRate = await t.getSampleRate(), parts = [[], []];
       let tmp = new Float32Array(0);
-      for await (const s of new MB.AudioSampleSink(t).samples()) {
-        const n = s.numberOfFrames, ch = s.numberOfChannels;
-        if (!n) { s.close(); continue; }
+      for await (const s of new MB.AudioSampleSink(t).samples(0)) {
+        const n = s.numberOfFrames, ch = s.numberOfChannels, skip = s.timestamp < 0 ? Math.min(n, Math.round(-s.timestamp * inRate)) : 0;
+        if (!n || skip >= n) { s.close(); continue; }
         for (let c = 0; c < 2; c++) {
           const p = new Float32Array(n);
           s.copyTo(p, { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' });
           if (ch > 2 && c === 1) { if (tmp.length < n) tmp = new Float32Array(n); for (let k = 2; k < ch; k++) { s.copyTo(tmp, { planeIndex: k, format: 'f32-planar' }); for (let i = 0; i < n; i++) p[i] = (p[i] + tmp[i]) / 2; } }
-          parts[c].push(p);
+          parts[c].push(skip ? p.subarray(skip) : p);
         }
         s.close();
       }
@@ -212,19 +219,46 @@ importScripts('/video/lib/mediabunny.min.js');
     const gain = clamp((mix.recRms || 0.1) / refRms, 0.05, 8);
     return { ...mix, ref, refAt, gain, rate, live: clamp(mix.live == null ? 0.5 : mix.live, 0, 1) };
   }
-  // the clean audio added into a stretch of the recording's sound (planar, rate), its first frame at recording time t0
-  // (the clean audio read at its own rate, m.rate: the two needn't be the same)
-  function mixInto(L, R, n, rate, t0, m) {
-    if (!m) return;
-    const ramp = 0.4, rL = m.ref.L, rR = m.ref.R, len = rL.length;
+  // the game's sounds decoded at the mixing rate: once (a film lays the same ones over every song); as loud as the clean
+  // audio is made (the phone's level of the game's), or the page's estimate without one
+  const sfxDecoded = new Map();
+  async function prepareSfx(fx, m, rate) {
+    if (!fx || !fx.list || !fx.list.length) return null;
+    const list = [];
+    for (const x of fx.list) {
+      const key = `${x.key}|${rate}`;
+      if (!sfxDecoded.has(key)) sfxDecoded.set(key, decodeAll(x.ref, rate).catch(() => null));
+      const d = await sfxDecoded.get(key);
+      if (!d) continue;
+      const dur = d.L.length / rate, loop = x.loop > 0 && x.loop < dur ? x.loop : 0;
+      list.push({ L: d.L, R: d.R, at: x.at, end: loop ? x.end : Math.min(x.end, x.at + dur), dur, loop, fo: Math.max(0.01, x.fo || 0.05), live: clamp(x.live == null ? 0.5 : x.live, 0, 1) });
+    }
+    return list.length ? { list, rate, gain: m ? m.gain : clamp(fx.gain || 0.3, 0.02, 8) } : null;
+  }
+  // the clean audio and the game's sounds added into a stretch of the recording's sound (planar, rate), its first frame
+  // at recording time t0 (each read at its own rate: the two needn't be the same)
+  function mixInto(L, R, n, rate, t0, m, fx) {
+    if (!m && !fx) return;
+    const ramp = 0.4, rL = m && m.ref.L, rR = m && m.ref.R, len = m ? rL.length : 0, sx = fx ? fx.list : [];
     for (let i = 0; i < n; i++) {
       const t = t0 + i / rate;
-      const inside = smooth(Math.min((t - m.a) / ramp, (m.b - t) / ramp));   // 0 outside the span, 1 inside it
-      const recGain = 1 - (1 - m.live) * smooth(Math.min((t - m.a + 0.2) / 0.6, (m.b + 0.2 - t) / 0.6));
-      let a = L[i] * recGain, b = R[i] * recGain;
+      // (how far the recording goes down: to `live` under the clean audio and under each sound)
+      let duck = m ? (1 - m.live) * smooth(Math.min((t - m.a + 0.2) / 0.6, (m.b + 0.2 - t) / 0.6)) : 0;
+      for (const x of sx) { const w = (1 - x.live) * smooth(Math.min((t - x.at + 0.2) / 0.4, (x.end + 0.2 - t) / 0.4)); if (w > duck) duck = w; }
+      let a = L[i] * (1 - duck), b = R[i] * (1 - duck);
+      const inside = m ? smooth(Math.min((t - m.a) / ramp, (m.b - t) / ramp)) : 0;   // 0 outside the span, 1 inside it
       if (inside > 0) {
         const x = m.refAt(t) * m.rate, k = Math.floor(x), f = x - k;
         if (k >= 0 && k + 1 < len) { const g = m.gain * inside; a += (rL[k] * (1 - f) + rL[k + 1] * f) * g; b += (rR[k] * (1 - f) + rR[k + 1] * f) * g; }
+      }
+      for (const x of sx) {
+        if (t < x.at || t >= x.end) continue;
+        let u = t - x.at;
+        if (u >= x.dur) { if (!x.loop) continue; u = x.dur - x.loop + ((u - x.dur) % x.loop); }
+        const p = u * fx.rate, k = Math.floor(p), f = p - k;
+        if (k + 1 >= x.L.length) continue;
+        const g = fx.gain * Math.min(1, (x.end - t) / x.fo);
+        a += (x.L[k] * (1 - f) + x.L[k + 1] * f) * g; b += (x.R[k] * (1 - f) + x.R[k + 1] * f) * g;
       }
       // (a soft knee above 0.8: the two together can be louder than either)
       L[i] = Math.abs(a) <= 0.8 ? a : Math.sign(a) * (0.8 + 0.2 * Math.tanh((Math.abs(a) - 0.8) / 0.2));
@@ -248,12 +282,12 @@ importScripts('/video/lib/mediabunny.min.js');
       return cv;
     };
   }
-  // the sound: the clean audio laid under it, a smoothstep gain over the first and the last F seconds (samples arrive
-  // trimmed, timed 0…D). The samples are laid end to end unless 50 ms or more apart: some cameras stamp their sound
-  // on the video's 1/30 s grid, and Firefox and WebKit pass those stamps on — steps back, which the MP4 writer refuses
-  // (handed on in AAC's own frames, 1024, on one timeline from the first — a gap filled with silence: see sound() in
-  // render; the last part frame, under 22 ms, is left out)
-  function fadeAudio(D, F, start, m, late) {
+  // the sound: the clean audio and the game's sounds laid under it, a smoothstep gain over the first and the last F
+  // seconds (samples arrive trimmed, timed 0…D). The samples are laid end to end unless 50 ms or more apart: some
+  // cameras stamp their sound on the video's 1/30 s grid, and Firefox and WebKit pass those stamps on — steps back,
+  // which the MP4 writer refuses (handed on in AAC's own frames, 1024, on one timeline from the first — a gap filled
+  // with silence: see sound() in render; the last part frame, under 22 ms, is left out)
+  function fadeAudio(D, F, start, m, late, fx) {
     let next = 0, first = null, sent = 0, have = 0, buf = null;
     return (s) => {
       const n = s.numberOfFrames, ch = s.numberOfChannels, sr = s.sampleRate;
@@ -267,7 +301,7 @@ importScripts('/video/lib/mediabunny.min.js');
       const edge = F > 0 && (t0 < F || next > D - F);
       const C = Math.max(2, ch), out = new Float32Array(n * C);
       for (let c = 0; c < C; c++) s.copyTo(out.subarray(c * n, (c + 1) * n), { planeIndex: Math.min(c, ch - 1), format: 'f32-planar' });
-      if (m) mixInto(out.subarray(0, n), out.subarray(n, 2 * n), n, sr, start + t0, m);
+      if (m || fx) mixInto(out.subarray(0, n), out.subarray(n, 2 * n), n, sr, start + t0, m, fx);
       if (edge) {
         for (let c = 0; c < C; c++) {
           const p = out.subarray(c * n, (c + 1) * n);
@@ -367,7 +401,7 @@ importScripts('/video/lib/mediabunny.min.js');
   // ---------- copy ----------
   async function convert(s, job, clip, start, end, copy, sink, halted) {
     const o = job.opts, fade = o.fade, D = end - start, F = Math.min(fade, D / 2);
-    const decodeSound = fade > 0 || !!clip.mix;
+    const decodeSound = fade > 0 || !!clip.mix || !!clip.sfx;
     const sound = await soundOf(s, decodeSound) || (decodeSound ? await soundOf(s, false) : null);
     let video = {}, audio = {};
     if (!copy) {
@@ -375,9 +409,9 @@ importScripts('/video/lib/mediabunny.min.js');
       video = { codec: 'avc', ...(W !== s.w || H !== s.h ? { width: W, height: H, fit: 'fill' } : {}), frameRate: s.fps, keyFrameInterval: 2, quality: new MB.Quality({ bitrate }), process: fadeVideo(D, F) };
     }
     if (decodeSound && sound && (await sound.canDecode().catch(() => false))) {
-      const m = await prepareMix(clip.mix, RATE);   // (Conversion hands process() the sound at RATE)
+      const m = await prepareMix(clip.mix, RATE), fx = await prepareSfx(clip.sfx, m, RATE);   // (Conversion hands process() the sound at RATE)
       const codec = (await aacReady()) ? 'aac' : undefined;
-      audio = { codec, numberOfChannels: 2, sampleRate: RATE, quality: new MB.Quality({ bitrate: 192e3 }), process: fadeAudio(D, F, start, m, await encoderLate(codec || 'opus')) };
+      audio = { codec, numberOfChannels: 2, sampleRate: RATE, quality: new MB.Quality({ bitrate: 192e3 }), process: fadeAudio(D, F, start, m, await encoderLate(codec || 'opus'), fx) };
       if (!codec) delete audio.codec;
     }
     const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: sink.fastStart }), target: sink.target });
@@ -563,20 +597,23 @@ importScripts('/video/lib/mediabunny.min.js');
       const audio = (async () => {
         const track = await soundOf(s, true);
         if (!track) return silence(D);
-        const inRate = await track.getSampleRate(), m = await prepareMix(it.mix, RATE);
+        const inRate = await track.getSampleRate(), m = await prepareMix(it.mix, RATE), fx = await prepareSfx(it.sfx, m, RATE);
         const rsL = resampler(inRate, RATE), rsR = resampler(inRate, RATE);
         let placed = 0, next = start; // output frames written; the recording time the next input sample should be at
+        const want = Math.round(D * RATE);
         const emit = async (L, R) => {
-          const n = L.length;
-          if (!n) return;
+          // (never past the clip's own length: a film's next clip starts right there, its picture with it — the last
+          // sample's overshoot, up to 20 ms a clip, used to add up)
+          const n = Math.min(L.length, want - placed);
+          if (n <= 0) return;
+          if (n < L.length) { L = L.subarray(0, n); R = R.subarray(0, n); }
           const t0 = start + placed / RATE;
-          mixInto(L, R, n, RATE, t0, m);
+          mixInto(L, R, n, RATE, t0, m, fx);
           if (Fc > 0 || Fo > 0) for (let i = 0; i < n; i++) { const tau = (placed + i) / RATE, x = Math.min(1, Fc > 0 ? tau / Fc : 1, Fo > 0 ? (D - tau) / Fo : 1); if (x < 1) { const gg = smooth(x); L[i] *= gg; R[i] *= gg; } }
           await sound(L, R);
           placed += n;
         };
         const feed = async (l, r, n) => { if (rsL) await emit(rsL(l, n), rsR(r, n)); else await emit(l.slice(0, n), r.slice(0, n)); };
-        const want = Math.round(D * RATE);
         for await (const smp of new MB.AudioSampleSink(track).samples(start, end)) {
           if (halted()) { smp.close(); throw new Canceled(); }
           const n = smp.numberOfFrames, ch = smp.numberOfChannels;
@@ -630,7 +667,7 @@ importScripts('/video/lib/mediabunny.min.js');
     }
     // (decoding, from 30 ms at the earliest: an iPhone's first AAC packets are stamped before 0, and WebKit's decoder,
     // given one of those first, never answers)
-    if (o.fade > 0 || c0.mix || !copy) start = Math.max(0.03, start);
+    if (o.fade > 0 || c0.mix || c0.sfx || !copy) start = Math.max(0.03, start);
     post({ type: 'progress', id: job.id, p: 0 });
     const items = job.items.map((it) => (it === c0 ? { ...it, start, end } : it));
     const total = items.reduce((n, it) => n + (it.kind === 'card' ? it.dur : it.end - it.start), 0);

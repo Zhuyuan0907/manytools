@@ -194,7 +194,7 @@
                 <label><input type="radio" name="clean" value="on" checked><span>疊上</span></label>
                 <label><input type="radio" name="clean" value="off"><span>不要</span></label>
               </div>
-              <label class="live" title="原曲疊上去時，錄到的聲音（打擊聲、現場）留多少"><span>現場</span><input type="range" id="live" min="0" max="100" step="5" value="50" aria-label="現場聲音留多少"><b id="liveVal">50%</b></label>
+              <label class="live" title="原曲和遊戲音效疊上去時，錄到的聲音（打擊聲、現場）留多少"><span>現場</span><input type="range" id="live" min="0" max="100" step="5" value="50" aria-label="現場聲音留多少"><b id="liveVal">50%</b></label>
             </div>
           </div>
           <div class="set film" id="filmSet" hidden>
@@ -243,6 +243,13 @@
               <label><input type="radio" name="res" value="1080" checked><span>1080p</span></label>
               <label><input type="radio" name="res" value="720"><span>720p</span></label>
               <label><input type="radio" name="res" value="0"><span>原始</span></label>
+            </div>
+          </div>
+          <div class="set" id="sfxSet" title="影片開頭疊上 TRACK 畫面的開場音樂，結算時疊上結算畫面的音樂">
+            <span class="set-label" id="lblSfx">遊戲音效<span class="hdr-tag" id="sfxNote"></span></span>
+            <div class="seg two" role="radiogroup" aria-labelledby="lblSfx">
+              <label><input type="radio" name="sfx" value="on" checked><span>開頭和結算</span></label>
+              <label><input type="radio" name="sfx" value="off"><span>不要</span></label>
             </div>
           </div>
           <ul class="plan" id="plan"></ul>

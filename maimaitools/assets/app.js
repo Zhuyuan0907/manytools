@@ -100,7 +100,8 @@
   //      'none' | 'error'), msg, cands, src, blob, al (align.js's), nudge (s, by hand), mine (a file of the user's) }
   // out: how step 3 exports (kept in this browser) — mode 'each' | 'one' (a film) | 'kop' (a film with the total of
   //      each song's best), the song card, the clean audio and how loud the recording stays under it (liveHand: the
-  //      slider was moved), a film's title, KOP's best plays only or every one
+  //      slider was moved), the game's sounds over each song's start and end, a film's title, KOP's best plays only or
+  //      every one
   const S = { step: 1, recs: [], songs: [], cur: null, sel: null, running: false, hasRun: false, stop: false, auto: true, rule: loadRule(), hdr: loadHdr(), out: loadOut(), queue: [], t0: 0, dir: null };
   let nextId = 1;
   const songsOf = (rec) => S.songs.filter((s) => s.rec === rec).sort((a, b) => a.start - b.start);
@@ -119,7 +120,7 @@
   // (the recording's level under the clean audio: half, unless the slider was moved — what v2 kept, 35%, was only its
   // old default; v2's film with its total is now KOP's)
   function loadOut() {
-    const d = { mode: 'each', badge: true, clean: true, live: 0.5, liveHand: false, title: '', best: true, v: 3 };
+    const d = { mode: 'each', badge: true, clean: true, live: 0.5, liveHand: false, sfx: true, title: '', best: true, v: 3 };
     try {
       const o = JSON.parse(localStorage.getItem('zt-maimai-out') || 'null');
       if (o && typeof o === 'object') {
@@ -547,17 +548,21 @@
     const got = await alignSong(s, blob).catch(() => null);
     return got ? { c, blob, al: got.al && got.al.span ? got.al : null, pk: got.pk } : { error: '讀不了這個原曲' };
   }
-  function alignSong(s, blob) {
+  // align.js's worker: a song lined up, or the game's result music looked for (see sfxOf)
+  function alignCall(msg) {
     if (!alignW) {
       alignW = new Worker(WORKER('wAlign', 'assets/align.js'));
-      alignW.onmessage = (e) => { const d = e.data || {}, j = alignJobs.get(d.id); if (!j) return; alignJobs.delete(d.id); if (d.type === 'done') j.ok({ al: d.result, pk: d.peaks }); else j.no(new Error(d.message)); };
+      alignW.onmessage = (e) => { const d = e.data || {}, j = alignJobs.get(d.id); if (!j) return; alignJobs.delete(d.id); if (d.type === 'done') j.ok(d); else j.no(new Error(d.message)); };
       alignW.onerror = (e) => { e.preventDefault(); for (const j of alignJobs.values()) j.no(new Error('align')); alignJobs.clear(); alignW = null; };
     }
     const id = ++alignN;
     return new Promise((ok, no) => {
       alignJobs.set(id, { ok, no });
-      alignW.postMessage({ id, file: s.rec.file, start: s.start, end: s.end, ref: blob });
+      alignW.postMessage({ id, ...msg });
     });
+  }
+  function alignSong(s, blob) {
+    return alignCall({ file: s.rec.file, start: s.start, end: s.end, ref: blob }).then((d) => ({ al: d.result, pk: d.peaks }));
   }
   // another upload chosen, or the user's own file
   async function useSource(s, c) {
@@ -1568,7 +1573,7 @@
   // ---------- step 3: export ----------
   function settings() {
     return { fade: fadeLen(), maxShort: +$('input[name=res]:checked').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false,
-      duo: S.out.duo !== false, names: [S.out.nameL || '1P', S.out.nameR || '2P'] };
+      duo: S.out.duo !== false, names: [S.out.nameL || '1P', S.out.nameR || '2P'], sfx: S.out.sfx !== false };
   }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
   // file names: the typed name (the song's title once it's known), else the recording's name and the song's number;
@@ -1649,13 +1654,18 @@
     for (const i of $$('input[name=omode]')) { i.checked = i.value === st.mode; i.disabled = S.running; }
     for (const i of $$('input[name=badge]')) { i.checked = i.value === (st.badge ? 'on' : 'off'); i.disabled = S.running || !window.MaiSongs; }
     for (const i of $$('input[name=clean]')) { i.checked = i.value === (st.clean ? 'on' : 'off'); i.disabled = S.running; }
-    $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || !st.clean;
+    // (the game's sounds: their files fetched once step 3 asks for them)
+    for (const i of $$('input[name=sfx]')) { i.checked = i.value === (st.sfx ? 'on' : 'off'); i.disabled = S.running; }
+    if (st.sfx && !sfxLoad) sfxBlobs().then(() => renderStep3());
+    setText($('#sfxNote'), S.sfxOk === false ? '找不到音效檔' : SFX.name);
+    $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || (!st.clean && !st.sfx);
     setText($('#liveVal'), `${Math.round(st.live * 100)}%`);
     $('#filmSet').hidden = !one;
     // (two players: both results on the film or only the user's, and their names)
     const duo = list.some((x) => rival(x));
     $('#duoSet').hidden = !duo;
-    $('#xset').classList.toggle('has-duo', duo);
+    // (the plan beside the settings' rows: the three always there, a film's, two players')
+    $('#xset').style.setProperty('--plan-rows', String(3 + (one ? 1 : 0) + (duo ? 1 : 0)));
     for (const i of $$('input[name=duo]')) { i.checked = i.value === (st.duo ? 'on' : 'off'); i.disabled = S.running; }
     for (const [id, k] of [['#nameL', 'nameL'], ['#nameR', 'nameR']]) { const n = $(id); n.disabled = S.running || !st.duo; if (document.activeElement !== n) n.value = S.out[k] || ''; }
     $('#ktitle').placeholder = kop ? '例如 KOP8 預選' : '例如 段位認定';
@@ -1721,6 +1731,10 @@
     if (duos.length && st.duo) lines.push(line(null, '雙人：出成績時下方並排兩位的達成率（', el('b', { text: `${st.names[0]} vs ${st.names[1]}` }), '），高的標 WIN',
       one && !kop && duos.length >= 2 ? '；最後一首出成績時畫面轉灰，疊上兩位的勝場和每首成績' : ''));
     if (st.clean) lines.push(line(nClean < list.length ? 'warn' : null, nClean ? `疊上原曲（${nClean === list.length ? '每首' : `${nClean} 首`}），現場聲音留 ${Math.round(st.live * 100)}%` : '還沒有找到原曲，會用錄到的聲音'));
+    if (st.sfx) {
+      lines.push(S.sfxOk === false ? line('warn', '伺服器上找不到遊戲音效的檔案，這次不會疊上')
+        : line(null, '開頭和結算疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：TRACK 畫面的開場音樂、結算畫面的音樂${st.clean ? '' : `，現場聲音留 ${Math.round(st.live * 100)}%`}`));
+    }
     if (copy) {
       if (!fade) lines.push(line(null, '畫面不重新壓縮：', el('b', { text: nHdr ? '原畫質、保留 HDR' : '原畫質' }), '，開頭會從最近的關鍵影格開始（早一點點）'));
       else lines.push(line(null, `只淡入淡出聲音（${st.fade} 秒），畫面不重新壓縮：`, el('b', { text: '保留 HDR' })));
@@ -1757,7 +1771,7 @@
     renderOverall();
     renderStepper();
   }
-  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=best], input[name=duo]')) n.addEventListener('change', () => {
+  for (const n of $$('input[name=omode], input[name=badge], input[name=clean], input[name=sfx], input[name=best], input[name=duo]')) n.addEventListener('change', () => {
     const v = n.value;
     if (n.name === 'omode') S.out.mode = v; else S.out[n.name] = v === 'on';
     saveOut(); renderStep3();
@@ -1896,6 +1910,71 @@
     const span = cleanSpan(s), al = s.audio.al;
     return { ref: s.audio.blob, offset: span.offset, drift: 0, mid: al.mid || 0, a: span.a, b: span.b, recRms: recRms(s.rec, span.a, span.b), live: st.live };
   }
+  // ---------- the game's own sounds over each song's start and end ----------
+  // The version's — CiRCLE and CiRCLE PLUS share them (the international game's now): the track start screen's jingle,
+  // and the result screen's music, CLEAR's or FAILED's (one backing, CLEAR's with its tune; looped every 16 bars).
+  // Their files sit beside the page in sfx/ — not in the repository — at the game's own level (each scaled so a
+  // capture's songs match the library's copies of them). Where they go:
+  // · the jingle starts as the track start screen comes, 6.37 s before the song's audio — when that's the library's
+  //   copy, which lines up with the cabinet's own (four songs of two captures: ± 0.04 s; the file starts 0.05 s before
+  //   the jingle). Another copy (YouTube's, the user's) starts where it likes: then 6.12 s before the cut into play
+  //   (± 0.45 s on the user's recordings).
+  // · the result's music where the cabinet's own copy is heard (align.js locate(), 0.6 s before the play's end to 1.6 s
+  //   after: on all 6 of the user's results at 12–24, never over 8 where it isn't — taken from 9.5), the recording at
+  //   `live` under it; else 0.5 s after the play's end (it was 0.1–0.9 s), the recording turned down twice as far so
+  //   the two copies don't double. It stops as the result leaves (a close over the last result keeps it to the end).
+  //   FAILED's when that one's heard clearly better (by 1.4×: they share their backing), else under 80 %.
+  const SFX = { name: 'CiRCLE PLUS', dir: 'sfx/circle/', lead: 6.42, cutLead: 6.17, len: 6.15, loop: 192 / 7, after: 0.5, from: 0.6, to: 1.6, minSnr: 9.5, songRms: 0.27 };
+  let sfxLoad = null;
+  // the three files, once (null: they aren't on the server)
+  function sfxBlobs() {
+    if (!sfxLoad) {
+      sfxLoad = Promise.all(['sting', 'clear', 'failed'].map((n) => fetch(`${SFX.dir}${n}.m4a`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })))
+        .then(([sting, clear, failed]) => { S.sfxOk = true; return { sting, clear, failed }; })
+        .catch(() => { S.sfxOk = false; return null; });
+    }
+    return sfxLoad;
+  }
+  // where the jingle's file starts in the recording (null: not in the clip)
+  function stingAt(s) {
+    const a = s.audio, cut = s.play && s.play.cut != null ? s.play.cut : null;
+    const at = a && a.state === 'ok' && a.al && a.src && a.src.kind === 'lib' ? a.al.offset + (a.nudge || 0) - SFX.lead : cut != null ? cut - SFX.cutLead : null;
+    return at != null && at >= s.start - 1 && at < (cut != null ? cut : s.end) - 1 ? at : null;
+  }
+  // about where the result's music starts: the play's end (without one, the result's coming)
+  const resultFrom = (s) => (s.play && s.play.end != null ? s.play.end : s.ev && s.ev.R0 != null ? s.ev.R0 - 1.1 : null);
+  // the cabinet's own result music in the recording → { at, snr, k (0 CLEAR's, 1 FAILED's), other } | null; once a song
+  function lockResult(s, b) {
+    const E = resultFrom(s), dur = s.rec.info ? s.rec.info.duration : 0;
+    const len = E == null ? 0 : Math.min(10, dur - (E + SFX.to) - 0.1);
+    if (len < 4) return Promise.resolve(null);
+    const key = E.toFixed(2);
+    if (!(s.bgm && s.bgm.key === key)) {
+      s.bgm = { key, p: alignCall({ kind: 'lock', file: s.rec.file, from: E - SFX.from, to: E + SFX.to + len, len, refs: [b.clear, b.failed], keys: ['circle/clear', 'circle/failed'] }).then((d) => d.result).catch(() => null) };
+    }
+    return s.bgm.p;
+  }
+  // a clip's game sounds, as export.js lays them (null: none of them in it)
+  async function sfxOf(s, st, b) {
+    const list = [], at = stingAt(s), E = resultFrom(s);
+    // (the jingle is 8 dB under a song, and what the phone hears there is the arcade, as loud as the song: under it
+    // the recording goes down twice as far)
+    if (at != null) list.push({ key: 'circle/sting', ref: b.sting, at, end: at + SFX.len, live: st.live / 2, fo: 0.05 });
+    if (E != null) {
+      const r = await lockResult(s, b), heard = r && r.snr >= SFX.minSnr ? r : null, a = achOf(s);
+      const from = heard ? heard.at : E + SFX.after, failed = heard && heard.snr >= 1.4 * heard.other ? heard.k === 1 : a != null && a < 80;
+      const R1 = s.ev && s.ev.R1;
+      if (from < s.end - 1) {
+        list.push({ key: failed ? 'circle/failed' : 'circle/clear', ref: failed ? b.failed : b.clear, at: from, end: R1 != null && R1 > from + 2 && R1 < s.end ? R1 + 0.3 : Infinity,
+          loop: SFX.loop, live: heard ? st.live : st.live / 2, fo: 0.5 });
+      }
+    }
+    if (!list.length) return null;
+    // (without a clean audio to go by, how loud the game is here: the recording's loudness over the play, against a
+    // song's at the game's level — the library's copies are 0.24–0.30 rms)
+    const pa = s.play && s.play.cut != null ? s.play.cut : s.start, pb = s.play && s.play.end != null ? s.play.end : s.end;
+    return { list, gain: recRms(s.rec, pa, pb) / SFX.songRms };
+  }
   // when the result shows its number in a clip (clip time): R0 and the count-up
   // when a song's total counts up in a film: as the result has counted its number up (~2.2 s after it shows), but early
   // enough for the "+…%" (2.6 s) to finish before the clip does — a player who skips the result leaves little of it
@@ -1918,9 +1997,11 @@
     const atlas = kop ? await MaiOverlay.atlas() : null;
     const slots = kop ? kop.slots.map((g) => entryOf(g.plays[0])) : [];
     const best = kop ? kop.slots.map(() => null) : [], tries = kop ? kop.slots.map(() => 0) : [];
+    const fx = st.sfx ? await sfxBlobs() : null;
     let sum = 0, lastFrom = 0;
     for (let k = 0; k < n; k++) {
       const s = list[k], e = entries[k], it = { kind: 'clip', file: s.rec.file, start: s.start, end: s.end, mix: mixOf(s, st) };
+      if (fx) it.sfx = await sfxOf(s, st, fx);
       const slot = kop ? kop.slots.findIndex((g) => g.plays.includes(s)) : -1;
       if (slot >= 0) tries[slot]++;
       const label = !film ? '' : kop ? `TRACK ${slot + 1} / ${slots.length}${!st.best && tries[slot] > 1 ? `・第 ${tries[slot]} 次` : ''}` : `TRACK ${k + 1} / ${n}`;
@@ -1952,6 +2033,8 @@
       last.end = Math.min(dur, s.start + at + FIN.in + FIN.hold + FIN.out);
       last.fadeOut = FIN.out;
       last.finale = { at, in: FIN.in, bmp, total };
+      // (the result's music going on under the summary to the fade, though the result itself may leave first)
+      if (last.sfx) for (const x of last.sfx.list) if (x.loop) x.end = Infinity;
       return last;
     };
     if (kop && n) {

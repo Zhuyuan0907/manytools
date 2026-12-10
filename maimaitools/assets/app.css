@@ -428,14 +428,14 @@ kbd { font: 600 .72rem/1.2 var(--font); padding: 1px 5px; border-radius: 4px; ba
 .sc-link:focus { outline: 0; border-color: var(--accent); background: var(--surface); }
 .sc-linkrow { margin-top: -4px; flex-wrap: nowrap; }
 
-/* step 3: output mode, the song card, clean audio, a film */
+/* step 3: output mode, the song card, clean audio, a film, the game's sounds (the plan beside every row: the page
+   counts them into --plan-rows) */
 .xset { grid-template-columns: auto auto auto minmax(0, 1fr); grid-auto-flow: row; }
-.xset .plan { grid-column: 4; grid-row: 1 / span 3; }
+.xset .plan { grid-column: 4; grid-row: 1 / span var(--plan-rows, 3); }
 .xset .film { grid-column: 1 / span 3; }
 .clean-row, .film-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 /* two players: both results or the user's, their names */
 .xset .duo-set { grid-column: 1 / span 3; }
-.xset.has-duo .plan { grid-row: 1 / span 4; }
 .duo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .duo-name { width: 8em; height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); }
 .duo-name:focus { outline: 0; border-color: var(--accent); }

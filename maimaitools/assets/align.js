@@ -7,6 +7,8 @@
        of 6 s windows across the overlap whose own best lag is this one; cover: the agreeing windows' length over the
        shorter of the two (the same song ≳ 0.4, another song ≲ 0.1).
      MaiAlign.refTimeOf(r, t), recTimeOf(r, τ): one clock in the other's terms.
+     MaiAlign.locate(rec, ref) → { at, snr } | null: where a short sound (the game's result music) starts in a short
+       stretch of the recording — a whitened cross-correlation; see there.
    How: the onset strength of each (the positive change of a 40-band log-mel spectrum every 10 ms, minus its own
    1 s moving mean) cross-correlated over every lag (FFT); the four strongest lags, each judged by how many 6 s
    windows agree with it within 20 ms (the arcade's noise, the taps and the crowd make single windows unreliable;
@@ -15,7 +17,10 @@
    As a Worker: page → { id, file, start, end, ref } (ref: the song's audio as a Blob/File; file: the recording, its
    sound decoded from start to end seconds) → { id, type: 'done', result, peaks } · { id, type: 'error', message }
    peaks: both sounds' waveforms for the song card's timeline — { bin (s), t0 (the recording's first bin, its own
-   time), rec, ref (Uint8Array: the loudest |x| of each bin, 255 = loud) } */
+   time), rec, ref (Uint8Array: the loudest |x| of each bin, 255 = loud) }
+   page → { id, kind: 'lock', file, from, to, len, refs, keys } (refs: sounds as Blobs, keys: a name for each, so
+   each is decoded once) → { id, type: 'done', result: { at (recording time), snr, k (which ref), other (the next
+   one's snr) } | null }: the one of them heard best in the recording's [from, to], by its first len seconds */
 const MaiAlign = (() => {
   'use strict';
   const SR = 16000;
@@ -211,7 +216,38 @@ const MaiAlign = (() => {
   const recTimeOf = (r, tau) => (tau + r.offset - r.drift * r.mid) / (1 - r.drift);
   const refTimeOf = (r, t) => t - (r.offset + r.drift * (t - r.mid));
 
-  return { SR, align, recTimeOf, refTimeOf, onsets, highpass, xcorr, fft };
+  // where a short sound starts in a short stretch of the recording (both mono 16 kHz) → { at (s from rec's start),
+  // snr } | null. The cross-correlation with the spectrum whitened, 150–6000 Hz (GCC-PHAT): every frequency counts
+  // alike, so the arcade's bass doesn't drown the sound's own pattern. snr: the peak over the median |correlation| —
+  // the cabinet's own copy of a 10 s sound gave 12–25 on the user's recordings, a stretch without it never over 8.
+  function locate(rec, ref) {
+    const L = rec.length - ref.length + 1;
+    if (L < 2 || ref.length < SR) return null;
+    let n = 1;
+    while (n < rec.length + ref.length) n <<= 1;
+    const ar = new Float64Array(n), ai = new Float64Array(n), br = new Float64Array(n), bi = new Float64Array(n);
+    ar.set(rec); br.set(ref);
+    fft(ar, ai); fft(br, bi);
+    const k0 = Math.floor((150 / SR) * n), k1 = Math.ceil((6000 / SR) * n);
+    for (let k = 0; k < n; k++) {
+      const f = Math.min(k, n - k);
+      let xr = ar[k] * br[k] + ai[k] * bi[k], xi = ai[k] * br[k] - ar[k] * bi[k];
+      if (f < k0 || f > k1) xr = xi = 0;
+      else { const m = Math.hypot(xr, xi) + 1e-12; xr /= m; xi /= m; }
+      ar[k] = xr; ai[k] = xi;
+    }
+    fft(ar, ai, true);
+    let best = 0;
+    const mag = new Float32Array(L);
+    for (let i = 0; i < L; i++) { mag[i] = Math.abs(ar[i]); if (ar[i] > ar[best]) best = i; }
+    const med = mag.sort()[L >> 1] || 1e-12;
+    // (between samples: a parabola through the peak and its neighbours)
+    let d = 0;
+    if (best > 0 && best < L - 1) { const a = ar[best - 1], b = ar[best], c = ar[best + 1], q = a - 2 * b + c; if (q < 0) d = Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / q)); }
+    return { at: (best + d) / SR, snr: ar[best] / med };
+  }
+
+  return { SR, align, locate, recTimeOf, refTimeOf, onsets, highpass, xcorr, fft };
 })();
 if (typeof module === 'object' && module.exports) module.exports = MaiAlign; else self.MaiAlign = MaiAlign;
 
@@ -221,8 +257,9 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
   const MB = self.Mediabunny, SR = MaiAlign.SR;
   // a track's sound from t0 to t1 (seconds), mixed to mono and resampled to 16 kHz (linear interpolation is enough
   // for an onset envelope); from 30 ms at the earliest — an iPhone's first AAC packets are stamped before 0, and
-  // WebKit's decoder, given one of those first, never answers
-  async function mono16k(blob, t0, t1, floor = 0.03) {
+  // WebKit's decoder, given one of those first, never answers. clean: low-passed at 7 kHz first (thin()), for the
+  // short stretches locate() compares
+  async function mono16k(blob, t0, t1, floor = 0.03, clean = false) {
     const input = new MB.Input({ source: new MB.BlobSource(blob), formats: MB.ALL_FORMATS });
     try {
       const tracks = await input.getAudioTracks();
@@ -233,7 +270,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       t0 = Math.max(floor, t0 || 0); t1 = Math.min(t1 == null ? Infinity : t1, dur || Infinity);
       if (!(t1 > t0)) throw new Error('沒有聲音');
       const out = new Float32Array(Math.ceil((t1 - t0) * SR) + 16);
-      let tmp = new Float32Array(0), acc = new Float32Array(0);
+      let tmp = new Float32Array(0), acc = new Float32Array(0), src = null, srcRate = 0;
       for await (const s of new MB.AudioSampleSink(track).samples(t0, t1)) {
         const n = s.numberOfFrames, ch = s.numberOfChannels, rate = s.sampleRate;
         if (!n) { s.close(); continue; }
@@ -242,6 +279,13 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         for (let c = 1; c < ch; c++) { s.copyTo(tmp, { planeIndex: c, format: 'f32-planar' }); for (let i = 0; i < n; i++) acc[i] += tmp[i]; }
         const st = s.timestamp;
         s.close();
+        // (clean: kept at its own rate, thinned at the end)
+        if (clean) {
+          if (!src) { srcRate = rate; src = new Float32Array(Math.ceil((t1 - t0) * rate) + 16); }
+          const a = Math.round((st - t0) * srcRate);
+          for (let i = 0; i < n; i++) { const j = a + i; if (j >= 0 && j < src.length) src[j] = acc[i] / ch; }
+          continue;
+        }
         // each output sample this one covers
         const a = Math.max(0, Math.ceil((st - t0) * SR)), b = Math.min(out.length, Math.floor((st + n / rate - t0) * SR));
         for (let j = a; j < b; j++) {
@@ -250,8 +294,30 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
           out[j] = ((acc[i] * (1 - f) + acc[i + 1] * f) / ch);
         }
       }
-      return out;
+      return clean && src ? thin(src, srcRate, out.length) : out;
     } finally { try { input.dispose(); } catch {} }
+  }
+  // a sound at its own rate → n samples at 16 kHz, low-passed at 7 kHz first (a 63-tap Blackman-windowed sinc): what's
+  // above 8 kHz — the arcade's hiss — would otherwise fold back into the band locate() compares. The cabinet's own
+  // result music stood out half again as clearly so (8 → 12 on the user's recordings); the alignment keeps the plain
+  // way it was tuned on.
+  function thin(x, rate, n) {
+    const taps = 63, M = (taps - 1) / 2, fc = Math.min(7000, 0.45 * rate) / rate, h = new Float64Array(taps);
+    let sum = 0;
+    for (let i = 0; i < taps; i++) {
+      const k = i - M, s = k === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * k) / (Math.PI * k);
+      h[i] = s * (0.42 - 0.5 * Math.cos((2 * Math.PI * i) / (taps - 1)) + 0.08 * Math.cos((4 * Math.PI * i) / (taps - 1)));
+      sum += h[i];
+    }
+    for (let i = 0; i < taps; i++) h[i] /= sum;
+    const out = new Float32Array(n), step = rate / SR;
+    for (let j = 0; j < n; j++) {
+      const c = j * step, i0 = Math.floor(c), f = c - i0;
+      let a = 0, b = 0;
+      for (let k = 0; k < taps; k++) { const q = i0 + k - M; if (q >= 0 && q + 1 < x.length) { a += h[k] * x[q]; b += h[k] * x[q + 1]; } }
+      out[j] = a * (1 - f) + b * f;
+    }
+    return out;
   }
   // a waveform to draw: the loudest |x| of every bin (0.5 ms), 255 at the sound's own 99.9th percentile
   function peaks(x) {
@@ -261,9 +327,26 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     for (let i = 0; i < n; i++) out[i] = Math.min(255, Math.round((m[i] / top) * 255));
     return out;
   }
+  // the game's sounds searched for (the page's own copies, the same few over and over): decoded once
+  const refsDone = new Map();
   self.onmessage = async (e) => {
     const d = e.data || {};
     try {
+      if (d.kind === 'lock') {
+        // which of the sounds starts in [from, to − len] of the recording, and where (by its first len seconds)
+        const rec = await mono16k(d.file, d.from, d.to, 0.03, true), t0 = Math.max(0.03, d.from || 0);
+        let best = null, other = 0;
+        for (let k = 0; k < d.refs.length; k++) {
+          const key = `${d.keys[k]}|${d.len}`;
+          if (!refsDone.has(key)) refsDone.set(key, await mono16k(d.refs[k], 0, d.len, 0, true));
+          const r = MaiAlign.locate(rec, refsDone.get(key));
+          if (!r) continue;
+          if (!best || r.snr > best.snr) { if (best) other = best.snr; best = { at: t0 + r.at, snr: r.snr, k }; } else other = Math.max(other, r.snr);
+        }
+        if (best) best.other = other;
+        self.postMessage({ id: d.id, type: 'done', result: best });
+        return;
+      }
       // (the clean audio from its very start: its time 0 is what the offset is about)
       const [rec, ref] = await Promise.all([mono16k(d.file, d.start, d.end), mono16k(d.ref, 0, null, 0)]);
       const r = MaiAlign.align(rec, ref);
