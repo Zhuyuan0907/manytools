@@ -15,7 +15,10 @@
      GET /maimai/api/audio/find?t=<title>&a=<artist>&type=dx|std → { list: [{ id, title, artist, edition }] }   (best
                                          first; empty when the library hasn't it — or there's no library)
      GET /maimai/api/audio/<id>         → the sound as AAC in MP4 (MP3 isn't decoded by every browser's WebCodecs;
-                                         the last few kept in MM_WORK/audio, 300 MB at most) */
+                                         the last few kept in MM_WORK/audio, 300 MB at most)
+     GET /maimai/api/audio/<id>/beat    → { charts: [{ name, level, bpm, origin, clicks: [s…] }] }: each chart's first
+                                         BPM and where its beats start in that sound (s), and the game's own count-in
+                                         clicks when the chart has them (its CLK records; few have) */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -280,6 +283,29 @@ function trimAudio() {
   let total = list.reduce((n, x) => n + x.size, 0);
   for (const x of list.sort((p, q) => p.at - q.at)) { if (total <= AUD_MAX) break; fs.rm(x.f, { force: true }, () => {}); total -= x.size; }
 }
+// one song's charts as a count-in needs them: each one's name (BASIC … Re:MASTER), its first BPM and where its beats
+// start in the song's sound (the library's own grid — the notes fall on it; the chart's offset is in it), and the
+// game's own count-in clicks when the chart has CLK records — from the library's parsed charts (their notes make them
+// a few hundred kB), kept 12 hours
+const beats = new Map();
+function libBeat(base, id) {
+  const k = beats.get(id);
+  if (k && Date.now() - k.at < 12 * HOUR) return k.p;
+  const p = (async () => {
+    const d = JSON.parse((await get(`${base}/api/songs/${id}/charts`, 16e6, 30e3)).toString('utf8'));
+    const num = (x) => (typeof x === 'number' && isFinite(x) ? x : null);
+    return (Array.isArray(d && d.charts) ? d.charts : []).filter((c) => c && typeof c === 'object').map((c) => {
+      const b0 = Array.isArray(c.bpm_changes) && c.bpm_changes[0], bpm = num(b0 && b0.bpm) || num(c.bpm);
+      const origin = num(b0 && b0.time) != null ? num(b0.time) : num(c.first) || 0;
+      const clicks = (Array.isArray(c.clicks) ? c.clicks : []).map((x) => num(x && typeof x === 'object' ? x.time : x)).filter((x) => x != null).slice(0, 16);
+      return { name: String(c.name || '').slice(0, 20), level: String(c.level || '').slice(0, 8), bpm: bpm > 0 && bpm < 2000 ? bpm : null, origin: Math.abs(origin) < 60 ? origin : 0, clicks };
+    }).filter((c) => c.name);
+  })();
+  beats.set(id, { at: Date.now(), p });
+  p.catch(() => { if (beats.get(id) && beats.get(id).p === p) beats.delete(id); });
+  if (beats.size > 500) beats.delete(beats.keys().next().value);
+  return p;
+}
 // (how often one visitor may ask, per 10 minutes)
 const asked = new Map();
 function allow(key, kind, n) {
@@ -340,6 +366,13 @@ function audioRoute(req, res, what, { send, HEADERS }) {
     libFind(base, (q.get('t') || '').slice(0, 200), (q.get('a') || '').slice(0, 200), q.get('type') === 'dx' ? 'dx' : 'std')
       .then((list) => { send(res, 200, { list }); if (list.length && allow(who.key, 'warm', 60)) libAudio(base, list[0].id).catch(() => {}); })
       .catch(() => send(res, 502, { error: '曲庫沒有回應，晚點再試' }));
+    return;
+  }
+  const bm = /^(.+)\/beat$/.exec(what);
+  if (bm) {
+    if (!LIB_ID.test(bm[1]) || !base) return send(res, 404, { error: 'not found' });
+    if (!allow(who.key, 'beat', 120)) return send(res, 429, { error: '查太多次了，休息幾分鐘再試' });
+    libBeat(base, bm[1]).then((charts) => send(res, 200, { charts }), () => send(res, 502, { error: '曲庫沒有回應，晚點再試' }));
     return;
   }
   if (!LIB_ID.test(what) || !base) return send(res, 404, { error: 'not found' });

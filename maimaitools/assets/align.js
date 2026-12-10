@@ -18,7 +18,8 @@
    As a Worker: page → { id, file, start, end, ref } (ref: the song's audio as a Blob/File; file: the recording, its
    sound decoded from start to end seconds) → { id, type: 'done', result, peaks } · { id, type: 'error', message }
    peaks: both sounds' waveforms for the song card's timeline — { bin (s), t0 (the recording's first bin, its own
-   time), rec, ref (Uint8Array: the loudest |x| of each bin, 255 = loud) }
+   time), rec, ref (Uint8Array: the loudest |x| of each bin, 255 = loud), start (where the clean audio's sound starts,
+   its first sample over −54 dBFS: the library's copies begin with a silent bar or more) }
    page → { id, kind: 'lock', file, from, to, len, refs, keys } (refs: sounds as Blobs, keys: a name for each, so
    each is decoded once) → { id, type: 'done', result: { at (recording time), snr, k (which ref), other (the next
    one's snr) } | null }: the one of them heard best in the recording's [from, to], by its first len seconds */
@@ -359,7 +360,9 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       // (back to the recording's own time)
       const t0 = Math.max(0.03, d.start || 0);
       if (r) { r.offset += t0; if (r.mid != null) r.mid += t0; if (r.span) r.span = r.span.map((x) => x + t0); }
-      const pk = { bin: 0.0005, t0, rec: peaks(rec), ref: peaks(ref), refDur: ref.length / SR };
+      let first = 0;
+      while (first < ref.length && Math.abs(ref[first]) <= 0.002) first++;
+      const pk = { bin: 0.0005, t0, rec: peaks(rec), ref: peaks(ref), refDur: ref.length / SR, start: first < ref.length ? first / SR : 0 };
       if (r) r.refDur = pk.refDur;
       self.postMessage({ id: d.id, type: 'done', result: r, peaks: pk }, [pk.rec.buffer, pk.ref.buffer]);
     } catch (err) {

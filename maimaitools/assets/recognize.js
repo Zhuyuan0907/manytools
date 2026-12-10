@@ -7,7 +7,8 @@
           side), me (0 | 1: which of them is the user's, left or right) } · { cancel }
    → page { type: 'song', id, info } · { type: 'progress', p } · { type: 'done' } · { type: 'error', message }
    info: { jk: [{ k, r, track, result }] (best first; k = the jacket's index), diff, type ('dx' | 'std' | null),
-           ach: { value, text, conf, votes } | null, crop: ImageBitmap (the number as the screen showed it) | null,
+           ach: { value, text, conf, votes, of, rival (the next reading's weight over this one's, every screen tried) } | null,
+           crop: ImageBitmap (the number as the screen showed it) | null,
            res: { counts: { cp, p, great, good, miss } | null, total (the chart's notes), combo (the MAX COMBO), dx,
                   dxMax (the でらっくスコア and its maximum), best (MY BEST), delta (null: not read yet), newRecord,
                   track (1…), clear (true | null: never false), checks: { sum, dx, best, record }, sure } | null
@@ -124,7 +125,7 @@ importScripts('/video/lib/mediabunny.min.js');
           addScores(bestT.got, 'track');
           for (const [img, Ht] of bestT.hs) { const df = S.difficulty(img, Ht, 'track'); if (df && df.conf > 0.3) diffs.push(df.diff); types.push(S.chartType(img, Ht, 'track')); }
         }
-        let bestR = null;
+        const rs = [];
         for (const g of cands) {
           let Hr = g.H;
           const reads = [], hs = [];
@@ -134,10 +135,21 @@ importScripts('/video/lib/mediabunny.min.js');
             const d = S.digits(img, Hr, !!g.mirrored);
             if (d) reads.push({ ...d, img, H: Hr });
           }
-          // the achievement: the reading most frames agree on, from the later ones (the number counts up first)
-          const late = reads.slice(Math.floor(reads.length / 3)), text = vote(late.map((r) => r.text)), same = late.filter((r) => r.text === text);
-          const score = same.length ? same.length + Math.max(...same.map((r) => r.conf)) : 0;
-          if (!bestR || score > bestR.score) bestR = { g, score, text, same, late, hs };
+          // (the later frames: the number counts up first)
+          rs.push({ g, hs, late: reads.slice(Math.floor(reads.length / 3)) });
+        }
+        // the achievement: what the screens tried read most in those frames, each reading counted by how well its row
+        // fits — a screen placed a little wrong misreads a digit as surely as it reads the others (IMG_3963's 97.0247
+        // read 37.0247 by one of five in a browser's HLG frames, ahead on each screen's own count): the right place
+        // is found from several starts, the wrong ones scatter (36.0247, 37.0247, 97.0297; 33.0281). Then, of the
+        // screens that read it, the one with most frames of it, its row fitting best; rival: the next number's share
+        const by = new Map();
+        for (const c of rs) for (const r of c.late) by.set(r.text, (by.get(r.text) || 0) + r.fit);
+        const ranked = [...by].sort((a, b) => b[1] - a[1]), won = ranked.length ? ranked[0][0] : null, rival = ranked.length > 1 ? ranked[1][1] / ranked[0][1] : 0;
+        let bestR = null;
+        for (const c of rs) {
+          const same = c.late.filter((r) => r.text === won), score = same.length ? same.length + same.reduce((a, r) => a + r.fit, 0) / same.length : 0;
+          if (!bestR || score > bestR.score) bestR = { ...c, score, text: won, same };
         }
         if (bestR) {
           for (const [img, Hr] of bestR.hs) {
@@ -147,7 +159,7 @@ importScripts('/video/lib/mediabunny.min.js');
           }
           if (bestR.same.length) {
             const { text, same, late } = bestR, last = same[same.length - 1];
-            out.ach = { value: +text, text, conf: Math.max(...same.map((r) => r.conf)), votes: same.length, of: late.length };
+            out.ach = { value: +text, text, conf: Math.max(...same.map((r) => r.conf)), votes: same.length, of: late.length, rival: +rival.toFixed(3) };
             const pic = S.warp(last.img, last.H, [-1.06, -0.48, 0.24, -0.19], 300);
             try { out.crop = await createImageBitmap(new ImageData(pic.data, pic.width, pic.height)); } catch {}
             // the screen's other numbers — the judgment counts, the combo, the でらっくスコア, MY BEST: each frame's

@@ -22,7 +22,8 @@
      opts: { fade, maxShort, keepHdr, live, size?: { w, h }, fps? }
      badge: { bmp, x, y, t0 } · vs: { bmp, x, y, at } (two players' results) · mix: { ref (Blob), offset, drift, mid, a, b, recRms }
      sfx: { gain (without a mix: the game's level → the recording's), list: [{ key, ref (Blob), at (recording time of its
-       start), end, loop? (s: past its end it goes on from end − loop), live, fo (its fade at end) }] }
+       start), end, loop? (s: past its end it goes on from end − loop), live, fo (its fade at end), vol? (over the game's
+       own level: the count-in's click, made to be heard) }] }
      hud: { before, after, plus, x, y, px, py, at, from, to, atlas } (a film's total: panel bitmaps, the number drawn)
      finale: { at, in, bmp, total: { atlas, from, to, dur, x, y, h } } (a KOP's close over its last clip: from `at` the
        picture turns grey over `in` seconds, the card and the total panel go, the summary comes — its total counting
@@ -233,7 +234,7 @@ importScripts('/video/lib/mediabunny.min.js');
       const d = await sfxDecoded.get(key);
       if (!d) continue;
       const dur = Math.min(d.L.length / rate, x.len > 0 ? x.len : Infinity), loop = x.loop > 0 && x.loop < dur ? x.loop : 0;
-      list.push({ L: d.L, R: d.R, at: x.at, end: loop ? x.end : Math.min(x.end, x.at + dur), dur, loop, fo: Math.max(0.01, x.fo || 0.05), live: clamp(x.live == null ? 0.5 : x.live, 0, 1) });
+      list.push({ L: d.L, R: d.R, at: x.at, end: loop ? x.end : Math.min(x.end, x.at + dur), dur, loop, fo: Math.max(0.01, x.fo || 0.05), live: clamp(x.live == null ? 0.5 : x.live, 0, 1), vol: clamp(x.vol > 0 ? x.vol : 1, 0, 8) });
     }
     // (a sound ending just before the clean audio starts — the jingle: the recording stays down from the one to the
     // other, instead of the arcade swelling back for the second between them)
@@ -262,12 +263,13 @@ importScripts('/video/lib/mediabunny.min.js');
         if (u >= x.dur) { if (!x.loop) continue; u = x.dur - x.loop + ((u - x.dur) % x.loop); }
         const p = u * fx.rate, k = Math.floor(p), f = p - k;
         if (k + 1 >= x.L.length) continue;
-        const g = fx.gain * Math.min(1, (x.end - t) / x.fo);
+        const g = fx.gain * x.vol * Math.min(1, (x.end - t) / x.fo);
         a += (x.L[k] * (1 - f) + x.L[k + 1] * f) * g; b += (x.R[k] * (1 - f) + x.R[k + 1] * f) * g;
       }
-      // (a soft knee above 0.8: the two together can be louder than either)
-      L[i] = Math.abs(a) <= 0.8 ? a : Math.sign(a) * (0.8 + 0.2 * Math.tanh((Math.abs(a) - 0.8) / 0.2));
-      R[i] = Math.abs(b) <= 0.8 ? b : Math.sign(b) * (0.8 + 0.2 * Math.tanh((Math.abs(b) - 0.8) / 0.2));
+      // (a soft knee above 0.75, to 0.89 at most: the two together can be louder than either — and the AAC encoder
+      // overshoots a peak by up to 0.75 dB, which over a ceiling of 1.0 went past full scale on a loud song)
+      L[i] = Math.abs(a) <= 0.75 ? a : Math.sign(a) * (0.75 + 0.14 * Math.tanh((Math.abs(a) - 0.75) / 0.14));
+      R[i] = Math.abs(b) <= 0.75 ? b : Math.sign(b) * (0.75 + 0.14 * Math.tanh((Math.abs(b) - 0.75) / 0.14));
     }
   }
 

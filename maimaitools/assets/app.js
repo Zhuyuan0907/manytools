@@ -124,7 +124,7 @@
   // (the recording's level under the clean audio: half, unless the slider was moved — what v2 kept, 35%, was only its
   // old default; v2's film with its total is now KOP's)
   function loadOut() {
-    const d = { mode: 'each', badge: true, clean: true, live: 0.5, liveHand: false, sfx: true, title: '', best: true, v: 3 };
+    const d = { mode: 'each', badge: true, clean: true, live: 0.5, liveHand: false, sfx: true, count: true, title: '', best: true, v: 3 };
     try {
       const o = JSON.parse(localStorage.getItem('zt-maimai-out') || 'null');
       if (o && typeof o === 'object') {
@@ -430,7 +430,9 @@
     }
     setSong(s, song, { diff, type, sure });
     // (sure: a clear margin, and most of the later frames agreeing — a hand over a digit in two of them doesn't make it)
-    const achOfRead = (a) => ({ ach: a ? a.value : null, achText: a ? a.text : null, achSure: !!(a && a.conf >= 0.05 && a.votes >= Math.min(2, a.of) && a.votes >= 0.6 * a.of) });
+    // (sure: clearly the best fit at each frame, most of the later frames, and no other number read nearly as much by
+    // the screens tried — IMG_3963's runner-ups 0.19–0.46 of the winner)
+    const achOfRead = (a) => ({ ach: a ? a.value : null, achText: a ? a.text : null, achSure: !!(a && a.conf >= 0.05 && a.votes >= Math.min(2, a.of) && a.votes >= 0.6 * a.of && !(a.rival >= 0.6)) });
     Object.assign(s.info, { ...achOfRead(info.ach), crop: info.crop || null, jk: info.jk, screen: info.screen, res: info.res || null, byNotes });
     if (info.bright) s.info.achSure = false;
     // (two players: what each screen said, the user's side in the fields above; each one's chart by its own notes)
@@ -824,7 +826,7 @@
     const i = s.info, out = [], d = i && i.diff && window.MaiSongs ? MaiSongs.DIFF[i.diff] : null;
     // (the difficulty's name goes when the list is narrow: its colour says it, and the achievement needs the room)
     if (d) out.push(i.level ? el('b', { class: `diff d-${i.diff}`, title: d.label }, el('i', { class: 'dn', text: `${d.short} ` }), i.level) : el('b', { class: `diff d-${i.diff}`, text: d.short }));
-    if (i && i.ach != null) out.push(el('span', { class: `ach${i.achSure || i.hand ? '' : ' unsure'}`, text: `${i.ach.toFixed(4)}%` }));
+    if (i && i.ach != null) out.push(el('span', { class: `ach${achOk(s) ? '' : ' unsure'}`, text: `${i.ach.toFixed(4)}%` }));
     // (two players: the other one's, quieter)
     const o = rival(s);
     if (o && o.ach != null) out.push(el('span', { class: `ach vs${o.achSure || o.hand ? '' : ' unsure'}`, title: '另一位玩家', text: `vs ${o.ach.toFixed(4)}%` }));
@@ -855,7 +857,7 @@
     const i = s.info;
     return !s.sure ? '可能是一首歌？' : s.flags.includes('cut-start') ? '開頭被切到' : s.flags.includes('cut-end') ? '結尾被切到'
       : s.flags.includes('short') ? '可能中途跳過' : s.trimmed ? '重來過：從最後一次開始' : s.flags.includes('retry') ? '可能重來過' : s.flags.includes('long') ? '長曲？還是兩首'
-        : i && i.sid != null && !i.sure && !i.hand ? '歌名不太確定' : i && i.ach != null && !i.achSure && !i.hand ? '達成率不太確定' : '';
+        : i && i.sid != null && !i.sure && !i.hand ? '歌名不太確定' : i && i.ach != null && !achOk(s) ? (achDoubt(s) ? '達成率可能讀錯' : '達成率不太確定') : '';
   }
   function songRow(s) {
     const n = numberOf(s), flag = flagOf(s);
@@ -902,7 +904,7 @@
       if (!song) add(reading ? '' : 'bad', reading ? '歌曲：辨識中' : i.screen === false ? '歌曲：看不到遊戲畫面，要自己選' : '歌曲：還不知道是哪首');
       else add(i.songHand || i.sure ? 'ok' : 'bad', i.songHand ? '歌曲：自己選的' : i.sure ? (i.byNotes ? '歌曲：封面和音符數都相符' : '歌曲：封面相符') : '歌曲：封面不太像，請確認');
       if (i.ach == null) { if (!reading) add('', '達成率：沒有讀到（沒打完，或結算被擋住）'); }
-      else add(i.achSure ? 'ok' : 'bad', i.achHand ? '達成率：自己填的' : i.achSure ? '達成率：結算畫面前後讀到的一致' : '達成率：讀得不太確定，請對一下畫面');
+      else { const why = achDoubt(s); add(achOk(s) ? 'ok' : 'bad', i.achHand ? '達成率：自己填的' : why ? `達成率：${why}，請對一下畫面` : i.hand ? '達成率：確認過了' : i.achSure ? '達成率：結算畫面前後讀到的一致' : '達成率：讀得不太確定，請對一下畫面'); }
     }
     for (const c of resChecks(s)) out.push(c);
     if (a) {
@@ -949,7 +951,7 @@
     // (drawn again only when something it shows has changed — a button replaced under the pointer loses its click —
     // and not while something in it is being typed, or the timing dragged)
     const sig = JSON.stringify([n, s.name, s.sure, s.flags, s.trimmed, { ...i, crop: !!i.crop, jk: 0, sides: i.sides ? i.sides.map((x) => ({ ...x, crop: 0 })) : 0 }, s.rec.duo ? [s.rec.duo.on, s.rec.duo.me] : 0, s.rec.recog,
-      a ? [a.state, a.msg, a.src && a.src.title, a.src && a.src.channel, a.cands ? a.cands.length : 0, !!a.pk, !!a.blob, a.al && a.al.manual] : 0, S.out.sfx, S.sfxOk, !!sfxGot, s.jg, s.cueFail, !!d, jingleOf(s.rec), plan]);
+      a ? [a.state, a.msg, a.src && a.src.title, a.src && a.src.channel, a.cands ? a.cands.length : 0, !!a.pk, !!a.blob, a.al && a.al.manual] : 0, S.out.sfx, S.out.count, S.sfxOk, !!sfxGot, s.jg, s.cnt, a && a.beat ? 1 : a && a.beat === false ? 0 : -1, s.cueFail, !!d, jingleOf(s.rec), plan]);
     const at = document.activeElement, typing = card.contains(at) && /^(INPUT|SELECT)$/.test(at.tagName);
     if (cardFor === s && !fresh && (sig === cardSig || typing || TL.drag)) { const sub = $('.ihead-sub', card); if (sub) setText(sub, range); return; }
     const body0 = $('.ibody', card), top = body0 && cardFor === s ? body0.scrollTop : 0;
@@ -1018,7 +1020,7 @@
     const ach = achField(i.ach, '達成率', (v) => { s.info = { ...(s.info || {}), ach: v, achSure: true, hand: true, achHand: true }; });
     const other = rival(s) ? i.sides[1 - s.rec.duo.me] : null;
     const crop = i.crop ? (() => { const c = el('canvas', { class: 'sc-crop', width: i.crop.width, height: i.crop.height, title: '結算畫面上的數字' }); c.getContext('2d').drawImage(i.crop, 0, 0); return c; })() : null;
-    const unsure = i.ach != null && !i.achSure && !i.hand;
+    const unsure = i.ach != null && !achOk(s), doubt = unsure && !!achDoubt(s);
     const jd = (x, who) => el('div', { class: `jd${x && x.counts ? (x.sure ? '' : ' unsure') : ' unread'}`, title: [who, x && x.counts && !x.sure ? '讀得不太確定' : null].filter(Boolean).join('・') || null }, ...JUDGE.map(([k, label, cls]) => el('span', { class: `j-${cls}` }, el('i', { text: label }), el('b', { text: x && x.counts && x.counts[k] != null ? String(x.counts[k]) : '–' }))));
     const fact = (label, value) => el('span', {}, el('i', { text: label }), el('b', { text: value }));
     const facts = r ? [r.combo != null ? fact('MAX COMBO', `${r.combo}${r.total ? ` / ${r.total}` : ''}`) : null, r.dx != null ? fact('DX 分數', `${r.dx}${r.dxMax ? ` / ${r.dxMax}` : ''}`) : null,
@@ -1026,7 +1028,7 @@
     const rank = i.ach != null && HAS ? MaiSongs.rank(i.ach) : '';
     const secScore = sec('成績', i.ach == null ? '沒有讀到' : rank,
       row(other ? '我的' : '達成率', ach, el('span', { class: 'sc-unit', text: '%' }), ...marksOf(s), crop),
-      unsure ? el('div', { class: 'irow t' }, el('span', { class: 'il' }), el('span', { class: 'inote warn' }, '讀得不太確定 ', el('button', { type: 'button', class: 'link-btn', text: '數字沒錯', onclick: () => { Object.assign(s.info, { achSure: true, hand: true }); soon(); } }))) : null,
+      unsure ? el('div', { class: 'irow t' }, el('span', { class: 'il' }), el('span', { class: 'inote warn' }, doubt ? '和結算對不上 ' : '讀得不太確定 ', el('button', { type: 'button', class: 'link-btn', text: '數字沒錯', onclick: () => { Object.assign(s.info, { achSure: true, hand: true }); soon(); } }))) : null,
       other ? row('對手', pick('另一位玩家的難度', other.diff, [['', '難度？'], ...MaiSongs.ORDER.filter((df) => !song || sheets.some((x) => x.d === df)).map((df) => [df, MaiSongs.DIFF[df].label])], (v) => { other.diff = v || null; other.hand = true; }),
         achField(other.ach, '另一位玩家的達成率', (v) => Object.assign(other, { ach: v, achSure: true, hand: true })), el('span', { class: 'sc-unit', text: '%' })) : null,
       r || (other && other.res) || i.ach != null ? jd(r, other ? '我的' : null) : null,
@@ -1069,7 +1071,11 @@
       const of = (kind) => plan.find((c) => c.kind === kind), jg = of('jingle'), en = of('end'), bg = of('bgm'), mark = markOf(s);
       const auto = jingleOf(s.rec), autoName = auto ? SFX.jingles.find((j) => j.k === auto).name : '不放';
       fx.push(row('開場', pick('開場音樂', s.jg || 'auto', [['auto', `自動（${autoName}）`], ...SFX.jingles.filter((j) => sfxGot[j.file]).map((j) => [j.k, j.name]), ['off', '不放']], (v) => { s.jg = v === 'auto' ? null : v; })));
-      fx.push(note('', jg ? (jg.heard ? `錄影裡聽到了，疊在 ${fmtTc(jg.at)}` : `錄影裡沒聽到，照時間放在 ${fmtTc(jg.at)}`) : s.jg === 'off' ? '這首不放' : !s.jg && !auto ? '整支錄影都沒聽到開場音樂，不放' : s.trimmed ? '從重來的地方開始，沒有開場' : '這一段放不下（開頭留得不夠）', jg && jg.heard ? 'heard' : ''));
+      fx.push(note('', jg ? (jg.heard ? `錄影裡聽到了${jg.weak ? '（比較小聲）' : ''}，疊在 ${fmtTc(jg.at)}` : `錄影裡沒聽到，照時間放在 ${fmtTc(jg.at)}`) : s.jg === 'off' ? '這首不放' : !s.jg && !auto ? '整支錄影都沒聽到開場音樂，不放' : s.trimmed ? '從重來的地方開始，沒有開場' : '這一段放不下（開頭留得不夠）', jg && jg.heard ? 'heard' : ''));
+      // (the count-in: the chart's own clicks, or 4 beats on its grid; the step 3 setting for every song)
+      const ct = plan.filter((c) => c.kind === 'count'), co = countOf(s), cntOff = S.out.count === false || !sfxGot[CNT.file];
+      fx.push(row('倒數', pick('倒數', s.cnt === 'off' ? 'off' : 'auto', [['auto', co.times ? `自動（${co.own ? '譜面的倒數' : `4 拍・BPM ${+co.bpm.toFixed(1)}`}）` : '自動'], ['off', '不放']], (v) => { s.cnt = v === 'off' ? 'off' : null; }, cntOff)));
+      fx.push(note('', ct.length ? `${co.own ? '譜面本身的倒數' : '照原曲的拍子'}，從 ${fmtTc(ct[0].at)} 開始` : !sfxGot[CNT.file] ? '這裡沒有 click 的音效檔' : S.out.count === false ? '已經在「匯出」關掉' : s.cnt === 'off' ? '這首不放' : co.why || '這一段放不下（開頭剪掉了）'));
       fx.push(note('結尾', en ? `${en.name}：聽到了，疊在 ${fmtTc(en.at)}` : !mark ? (r && r.counts ? '沒有（不是 FULL COMBO）' : '沒有（沒讀到判定）') : !SFX.ends.some((x) => sfxGot[x.k]) ? '這裡沒有這個音效的檔案' : `${mark === 'ap' ? 'ALL PERFECT' : 'FULL COMBO'}，但錄影裡沒聽到，不放`, en ? 'heard' : ''));
       fx.push(note('結算', bg ? `${bg.name}：${bg.heard ? '聽到了，疊在' : '沒聽到，照時間放在'} ${fmtTc(bg.at)}` : '這一段沒有結算畫面', bg && bg.heard ? 'heard' : ''));
     }
@@ -1318,13 +1324,15 @@
       pNode = node;
     }, () => {});
     // (the result's music goes round as the export's does: on from the file's second half)
+    // (the count-in as loud against the clean audio as the export lays it)
+    const ct = cues.filter((c) => c.kind === 'count'), cv = ct.length ? countVol(s, settings(), ct.map((c) => c.at), sfxGain(s)) : 1;
     for (const c of cues) bufferOf(sfxGot[c.file]).then((buf) => {
       if (stale()) return;
       const t = vid.currentTime, until = Math.min(c.end, s.end), from = Math.max(t, c.at), now = actx.currentTime, L = SFX.loop;
       if (until <= from) return;
       const node = actx.createBufferSource(), loop = c.kind === 'bgm' && buf.duration > L;
       node.buffer = buf; node.playbackRate.value = rate();
-      node.connect(pGain);
+      if (c.kind === 'count' && cv !== 1) { const g = actx.createGain(); g.gain.value = cv; node.connect(g); g.connect(pGain); pFx.push(g); } else node.connect(pGain);
       let u = from - c.at;
       if (loop) { const end = Math.min(buf.duration, 2 * L); node.loop = true; node.loopStart = end - L; node.loopEnd = end; if (u >= end) u = end - L + ((u - end) % L); }
       else if (u >= buf.duration) return;
@@ -1671,7 +1679,7 @@
 
   // ---------- the whole recording: how much it looks like play, the songs, the playhead ----------
   const ov = $('#ov'), ovCv = $('canvas', ov), ovPh = $('.ph', ov);
-  const CUE_INK = { jingle: '#d8a13a', end: '#58b368', bgm: '#9b7fe0' };
+  const CUE_INK = { jingle: '#d8a13a', count: '#5fb3d9', end: '#58b368', bgm: '#9b7fe0' };
   function drawOv() {
     const dpr = Math.min(2, window.devicePixelRatio || 1), W = ov.clientWidth, H = ov.clientHeight, rec = S.cur;
     if (!W || !H) return;
@@ -1769,7 +1777,7 @@
   // ---------- step 3: export ----------
   function settings() {
     return { fade: fadeLen(), maxShort: +ctl('res').value, keepHdr: S.hdr === 'keep', mode: S.out.mode, badge: S.out.badge && !!window.MaiSongs, clean: S.out.clean, live: S.out.live, title: S.out.title, best: S.out.best !== false,
-      duo: S.out.duo !== false, names: [S.out.nameL || '1P', S.out.nameR || '2P'], sfx: S.out.sfx !== false };
+      duo: S.out.duo !== false, names: [S.out.nameL || '1P', S.out.nameR || '2P'], sfx: S.out.sfx !== false, count: S.out.count !== false };
   }
   const sanitize = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80);
   // file names: the typed name (the song's title once it's known), else the recording's name and the song's number;
@@ -1856,6 +1864,10 @@
     if (st.sfx && S.sfxOk == null && !sfxLoad) sfxBlobs().then(() => renderStep3());
     setText($('#sfxNote'), S.sfxOk === false ? '找不到音效檔' : SFX.name);
     $('#sfxNote').classList.toggle('warn', S.sfxOk === false);
+    // (the count-in: the game's click on each song's beats before it starts — one of the game's sounds)
+    const noClick = !!(sfxGot && !sfxGot[CNT.file]);
+    setOpt('count', st.count && !noClick ? 'on' : 'off', S.running || !st.sfx || S.sfxOk === false || noClick);
+    setText($('#cntNote'), noClick ? '找不到 click 的音效檔' : '歌開始前照 BPM 放 4 下');
     $('#live').value = String(Math.round(st.live * 100)); $('#live').disabled = S.running || (!st.clean && !st.sfx);
     setText($('#liveVal'), `${Math.round(st.live * 100)}%`);
     $('#filmSet').hidden = !one;
@@ -1919,7 +1931,7 @@
       if (!scored.length) lines.push(line('warn', '還沒有任何一首有達成率，算不出總分'));
     } else lines.push(line(null, 'KOP：', el('b', { text: `${list.length} 首` }), '，右上角顯示總分'));
     // (read but not sure — a camera that moved, hands over the screen: worth a look before it's drawn or added up)
-    const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (kop && x.info.ach != null && !x.info.achSure)));
+    const guessed = list.filter((x) => x.info && ((st.badge && x.info.sid != null && !x.info.sure) || (kop && x.info.ach != null && !achOk(x))));
     if (guessed.length) lines.push(line('warn', `${nums(guessed)}的${kop ? '歌名或達成率' : '歌名'}讀得不太確定，請回「編輯」看一下`));
     if (st.badge) lines.push(line(null, '左上角放', el('b', { text: '歌名、難度' }), list.some((x) => !songOf(x)) ? '（還不知道歌名的就不放）' : ''));
     const duos = list.filter((x) => rival(x));
@@ -1967,18 +1979,19 @@
   function sfxLine(list, st, line) {
     if (S.sfxOk === false) return line('warn', '找不到遊戲音效的檔案，這次不會疊上');
     const live = st.clean ? '' : `，現場聲音留 ${Math.round(st.live * 100)}%`;
-    if (!sfxGot || list.some((s) => !(s.cue && s.cue.d))) return line(null, '疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：開場和結算的音樂，照錄影裡聽到的位置${live}`);
+    if (!sfxGot || list.some((s) => !(s.cue && s.cue.d))) return line(null, '疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：開場${st.count && sfxGot && sfxGot[CNT.file] ? '、倒數' : ''}和結算的音樂，照錄影裡聽到的位置${live}`);
     const plans = list.map((s) => cuePlan(s, sfxGot)), n = (kind) => plans.filter((p) => p.some((c) => c.kind === kind)).length;
     const jn = [...new Set(plans.flatMap((p) => p.filter((c) => c.kind === 'jingle').map((c) => c.name)))];
     const some = (k, all) => (k === list.length ? all : `${k} 首`);
-    const parts = [n('jingle') ? `開場（${jn.join('、')}）${some(n('jingle'), '')}` : '', n('end') ? `FULL COMBO／ALL PERFECT ${n('end')} 首` : '', n('bgm') ? `結算音樂${some(n('bgm'), '')}` : ''].filter(Boolean);
+    const parts = [n('jingle') ? `開場（${jn.join('、')}）${some(n('jingle'), '')}` : '', n('count') ? (n('count') === list.length ? '倒數' : `倒數（${n('count')} 首）`) : '',
+      n('end') ? `FULL COMBO／ALL PERFECT ${n('end')} 首` : '', n('bgm') ? `結算音樂${some(n('bgm'), '')}` : ''].filter(Boolean);
     if (!parts.length) return line('warn', '遊戲音效：錄影裡沒有聽到開場和結算的音樂，不會疊上');
     // (no jingle at all: not heard anywhere in these recordings — or heard, and these clips start after it; switched
     // off for every song is the user's own choice, and needs no word)
     const noJ = n('jingle') || list.every((s) => s.jg === 'off') ? '' : list.every((s) => !s.jg && !jingleOf(s.rec)) ? '；沒聽到開場音樂，不放' : '；開頭留得不夠，開場音樂放不下';
     return line(null, '疊上', el('b', { text: `遊戲音效（${SFX.name}）` }), `：${parts.join('、')}${noJ}${live}`);
   }
-  for (const n of $$('[name=omode], [name=badge], [name=clean], [name=sfx], [name=best], [name=duo]')) n.addEventListener('change', () => {
+  for (const n of $$('[name=omode], [name=badge], [name=clean], [name=sfx], [name=count], [name=best], [name=duo]')) n.addEventListener('change', () => {
     const v = optOf(n.name);
     if (n.name === 'omode') S.out.mode = v; else S.out[n.name] = v === 'on';
     saveOut(); renderStep3();
@@ -2169,7 +2182,13 @@
   //   user's) starts where it likes, so then anywhere within 1.5 s of where the cut into play puts it, at 10.5 or over
   //   (the real ones 7.8–36, nothing else over 9.6). A recording has one jingle — the one heard best over its songs —
   //   laid where it's heard, else where it's due; none heard in the whole recording, none is laid (a wrong jingle
-  //   over the cabinet's own is worse than none). A song can be told otherwise (s.jg).
+  //   over the cabinet's own is worse than none). A song can be told otherwise (s.jg). Heard faintly (6 or over —
+  //   a song started over the crowd, IMG_3963's third at 7) it counts where the recording's other songs heard that
+  //   same jingle clearly and it's where they put it: within 50 ms of their own lead.
+  // · the count-in, the game's click on the 4 beats before the song's sound starts, on its chart's grid (the
+  //   library's copy says where its beats start and its first BPM: the notes fall on that grid) — the game plays it
+  //   only on charts with CLK records (57 of 1.65's), at those; the others get the 4 beats when the user wants them
+  //   (step 3's 倒數, a song's own s.cnt). Not over a copy that isn't the library's: its beats aren't known.
   // · the play's closing sound — FULL COMBO, ALL PERFECT, or the two of a FULL SYNC — where the result said so (the
   //   judgments read off the result: no MISS, or nothing under PERFECT) and it's heard in the last 8 s of the play
   //   (the sound alone isn't enough: the notes' own clicks reach 12 against it).
@@ -2182,7 +2201,10 @@
   const SFX = { name: 'CiRCLE PLUS', dir: 'sfx/circle/', base: ['sting', 'clear', 'failed'],
     jingles: [{ k: 'normal', file: 'sting', name: '一般', lead: 6.42, cutLead: 6.17, len: 6.15 }, { k: 'festa', file: 'festa', name: 'Festa', lead: 6.27, cutLead: 5.76, len: 4.36 }],
     ends: [{ k: 'fc', name: 'FULL COMBO' }, { k: 'ap', name: 'ALL PERFECT' }, { k: 'fs', name: 'FULL SYNC' }, { k: 'fsd', name: 'FULL SYNC DX' }],
-    tol: 0.12, nearSnr: 7.2, farSnr: 10.5, endSnr: 9, endLen: 3.1, loop: 192 / 7, after: 0.5, from: 0.6, to: 1.6, minSnr: 9.5, songRms: 0.27 };
+    tol: 0.12, nearSnr: 7.2, farSnr: 10.5, weakSnr: 6, weakTol: 0.05, endSnr: 9, endLen: 3.1, loop: 192 / 7, after: 0.5, from: 0.6, to: 1.6, minSnr: 9.5, songRms: 0.27 };
+  // the count-in's click (SE_GAME_CLICK: 0.19 s, its attack at once; rms: its first 40 ms, where most of it is, each
+  // channel)
+  const CNT = { file: 'click', len: 0.19, rms: 0.163 };
   let sfxLoad = null, sfxGot = null;
   // the files, once: { sting, clear, failed, and the others there are } (null: they aren't on the server — asked again
   // the next time they're wanted)
@@ -2212,12 +2234,12 @@
     const cue = { key, d: null, p: null };
     const lock = (m) => alignCall({ kind: 'lock', file: s.rec.file, ...m });
     cue.p = (async () => {
-      const d = { jingle: {}, end: {}, bgm: null };
+      const d = { jingle: {}, weak: {}, end: {}, bgm: null };
       const jg = SFX.jingles.filter((j) => b[j.file]), due = jg.map((j) => (lib != null ? lib - j.lead : cut != null ? cut - j.cutLead : null));
       if (jg.length && due[0] != null) {
         const slack = lib != null ? 0.5 : 1.5;
         const r = await lock({ from: Math.min(...due) - slack, to: Math.max(...due) + slack + 6.2, len: 6.2, refs: jg.map((j) => b[j.file]), keys: jg.map((j) => `circle/${j.file}`), near: lib != null ? due : null, tol: SFX.tol });
-        jg.forEach((j, i) => { const x = r.all && r.all[i]; if (x && x.snr >= (lib != null ? SFX.nearSnr : SFX.farSnr)) d.jingle[j.k] = x; });
+        jg.forEach((j, i) => { const x = r.all && r.all[i]; if (x && x.snr >= (lib != null ? SFX.nearSnr : SFX.farSnr)) d.jingle[j.k] = x; else if (x && lib != null && x.snr >= SFX.weakSnr) d.weak[j.k] = x; });
       }
       const en = SFX.ends.filter((x) => b[x.k]);
       if (en.length && E != null) {
@@ -2250,14 +2272,63 @@
     for (const s of songsOf(rec)) if (s.cue && s.cue.d) for (const k in s.cue.d.jingle) sum[k] = (sum[k] || 0) + s.cue.d.jingle[k].snr;
     return Object.keys(sum).sort((x, y) => sum[y] - sum[x])[0] || null;
   }
+  // a jingle heard faintly at a song, where the recording's other songs heard the same one clearly: taken when it's
+  // where they put it (their lead from the jingle to the song, ± 50 ms) — else null
+  function weakJingle(s, j, d) {
+    const w = d.weak && d.weak[j.k], lib = libAt(s);
+    if (!w || lib == null) return null;
+    const leads = songsOf(s.rec).filter((x) => x !== s && x.cue && x.cue.d && x.cue.d.jingle[j.k] && libAt(x) != null).map((x) => libAt(x) - x.cue.d.jingle[j.k].at).sort((p, q) => p - q), n = leads.length;
+    if (!n) return null;
+    const lead = n % 2 ? leads[n >> 1] : (leads[n / 2 - 1] + leads[n / 2]) / 2;
+    return Math.abs(lib - w.at - lead) <= SFX.weakTol ? { ...w, weak: true } : null;
+  }
+  // a song's count-in → { times (recording time), bpm, own (the chart's own clicks) } | { why } — the bar before the
+  // one its sound starts in, on its chart's grid (bars of 4 beats from where the beats start; a sound up to a quarter
+  // beat early still counts as that bar's — a soft attack, a breath): the library's copies begin with a silent bar or
+  // more, where the game plays its own count-in on the charts that have one — IMG_3963's start on beats 4, 5.7 (a
+  // riser into beat 8) and 12. Else the chart's CLK clicks themselves (the chart: the one recognised, else MASTER). The
+  // library's charts are asked once its copy is in use (a.beat: null while asked, false: not known)
+  function countOf(s) {
+    const a = s.audio, lib = libAt(s);
+    if (lib == null) return { why: a && a.state === 'ok' ? '原曲不是曲庫的，不知道拍子' : '還沒有對好的原曲' };
+    if (a.beat === undefined) { a.beat = null; MaiSongs.beat(a.src).then((x) => { if (s.audio === a) { a.beat = x || false; soon(); } }); }
+    if (!a.beat) return { why: a.beat === false ? '曲庫沒有這首譜面的拍子' : '正在讀譜面的拍子…' };
+    const want = (MaiSongs.DIFF[s.info && s.info.diff] || {}).label;
+    const ch = a.beat.find((c) => c.name === want) || a.beat.find((c) => c.name === 'MASTER') || a.beat[a.beat.length - 1];
+    if (ch.clicks && ch.clicks.length) return { times: ch.clicks.map((t) => lib + t), bpm: ch.bpm, own: true };
+    if (!ch.bpm || !a.pk) return { why: '譜面沒有 BPM' };
+    const beat = 60 / ch.bpm, first = ch.origin + 4 * beat * Math.ceil(((a.pk.start || 0) - ch.origin - beat / 4) / (4 * beat));
+    return { times: [4, 3, 2, 1].map((j) => lib + first - j * beat), bpm: ch.bpm, own: false };
+  }
+  // why an achievement can't be what was read (null: nothing against it). Frames agreeing don't make a number right —
+  // a result screen doesn't move, so every frame of it is misread alike (IMG_3963's 97.0247 read 37.0247 in a
+  // browser's HLG frames, all of them) — so it's held against what else the result says: its judgments (as if every
+  // note were a TAP: CRITICAL / PERFECT 100 %, GREAT 80, GOOD 50 — the real weights and the BREAK bonus move it a few
+  // points, never ten: 1.9, 0.1 and 0.9 off on IMG_3963's three), the cabinet's result music (CLEAR's from rank A,
+  // 80 % — told from FAILED's only when it's heard clearly better) and the screen's CLEAR
+  function achDoubt(s) {
+    const i = s.info || {}, a = i.ach;
+    if (a == null || i.hand) return null;
+    const r = i.res, c = r && r.counts;
+    if (c && r.sure && r.total > 0) {
+      const est = (100 * (c.cp + c.p + 0.8 * c.great + 0.5 * c.good)) / r.total;
+      if (Math.abs(a - est) > 6) return `判定算起來約 ${est.toFixed(0)}%，和讀到的差太多`;
+    }
+    const bg = s.cue && s.cue.d && s.cue.d.bgm, heard = bg && bg.snr >= SFX.minSnr && Math.max(bg.snr, bg.other) >= 1.4 * Math.min(bg.snr, bg.other) ? bg.k === 0 : null;
+    if (a < 80 && (heard === true || (r && r.clear === true))) return '結算是 CLEAR（80% 以上），讀到的卻不到 80%';
+    if (a >= 80 && heard === false) return '結算音樂是 FAILED（不到 80%），讀到的卻有 80% 以上';
+    return null;
+  }
+  // an achievement to go by: typed or confirmed by hand, or read surely and nothing against it
+  const achOk = (s) => !!(s.info && (s.info.hand || (s.info.achSure && !achDoubt(s))));
   // what the result said of the play, for its closing sound: 'ap' (nothing under PERFECT), 'fc' (no MISS), else null
   function markOf(s) {
     const r = s.info && s.info.res, c = r && r.counts;
     if (!c || !r.sure || c.miss !== 0) return null;
     return c.great === 0 && c.good === 0 ? 'ap' : 'fc';
   }
-  // a song's sounds as they'll be laid, from what's been heard (s.cue.d) — [{ kind: 'jingle' | 'end' | 'bgm', file,
-  // name, at, end, heard }] in the recording's time; b: the files there are
+  // a song's sounds as they'll be laid, from what's been heard (s.cue.d) — [{ kind: 'jingle' | 'count' | 'end' | 'bgm',
+  // file, name, at, end, heard }] in the recording's time; b: the files there are
   function cuePlan(s, b) {
     const d = s.cue && s.cue.d, out = [];
     if (!d || !b) return out;
@@ -2265,8 +2336,12 @@
     const want = s.jg && s.jg !== 'auto' ? s.jg : jingleOf(s.rec), j = SFX.jingles.find((x) => x.k === want && b[x.file]);
     if (j) {
       // (a clip that starts at its last retry: only a jingle that's heard there — the game may not play one again)
-      const h = d.jingle[j.k], at = h ? h.at : s.trimmed && (!s.jg || s.jg === 'auto') ? null : lib != null ? lib - j.lead : cut != null ? cut - j.cutLead : null;
-      if (at != null && at >= s.start - 1 && at < (cut != null ? cut : s.end) - 1) out.push({ kind: 'jingle', file: j.file, name: j.name, at, end: at + j.len, heard: !!h });
+      const h = d.jingle[j.k] || weakJingle(s, j, d), at = h ? h.at : s.trimmed && (!s.jg || s.jg === 'auto') ? null : lib != null ? lib - j.lead : cut != null ? cut - j.cutLead : null;
+      if (at != null && at >= s.start - 1 && at < (cut != null ? cut : s.end) - 1) out.push({ kind: 'jingle', file: j.file, name: j.name, at, end: at + j.len, heard: !!h, weak: !!(h && h.weak) });
+    }
+    if (b[CNT.file] && S.out.count !== false && s.cnt !== 'off') {
+      const c = countOf(s);
+      if (c.times) for (const t of c.times) if (t >= s.start && t + CNT.len <= s.end) out.push({ kind: 'count', file: CNT.file, name: '倒數', at: t, end: t + CNT.len, heard: true, own: c.own });
     }
     const mark = markOf(s);
     if (mark) {
@@ -2281,20 +2356,32 @@
     }
     return out;
   }
-  // a song's sounds for export.js: { list: [{ key, ref, at, end, loop, len, live, fo }], gain } (recording time). Under
+  // how loud a song's count-in is laid (over the game's own level): its click's first 40 ms some 8 dB over the
+  // recording around it as the export leaves it (at `live` from the jingle to the song, the clean audio's ramp down) —
+  // at the game's own level a click is lost under an arcade as loud as the song (IMG_3963's first: 1 dB over the
+  // noise around it). 13 dB by these estimates (the analysis' 25-a-second levels, the page's guess at the game's
+  // level) came out 8 on IMG_3963 (8 by them: 2.6). Never quieter than the game plays it, at most 6×. gain: the
+  // game's level → the recording's
+  function countVol(s, st, times, gain) {
+    const bg = (st.clean && hasClean(s) ? st.live : 1) * recRms(s.rec, times[0] - 0.3, times[times.length - 1] + 0.3);
+    return clamp((bg * 10 ** (13 / 20)) / (gain * CNT.rms), 1, 6);
+  }
+  // a song's sounds for export.js: { list: [{ key, ref, at, end, loop, len, live, fo, vol }], gain } (recording time). Under
   // the jingle the recording goes down to half of `live` — the phone hears the arcade there, as loud as the song —
   // and so it does under a result's music that wasn't heard; the others at `live`
   async function sfxOf(s, st, b) {
     await cuesOf(s, b);
-    const list = cuePlan(s, b).map((c) => ({ key: `circle/${c.file}`, ref: b[c.file], at: c.at, end: c.end, live: c.kind === 'jingle' || !c.heard ? st.live / 2 : st.live, fo: c.kind === 'bgm' ? 0.5 : 0.05,
+    const list = cuePlan(s, b).map((c) => ({ key: `circle/${c.file}`, ref: b[c.file], at: c.at, end: c.end, live: c.kind === 'count' ? 1 : c.kind === 'jingle' || !c.heard ? st.live / 2 : st.live, fo: c.kind === 'bgm' ? 0.5 : c.kind === 'count' ? 0.02 : 0.05,
       ...(c.kind === 'bgm' ? { loop: SFX.loop, len: 2 * SFX.loop } : {}) }));
     if (!list.length) return null;
     // (as loud as the game plays its songs on this recording: the play's level over what a song is at the game's own
     // level — the library's copies are 0.24–0.30 rms; export.js takes the clean audio's gain instead when that's the
     // library's copy)
-    const pa = s.play && s.play.cut != null ? s.play.cut : s.start, pb = s.play && s.play.end != null ? s.play.end : s.end;
-    return { list, gain: recRms(s.rec, pa, pb) / SFX.songRms };
+    const gain = sfxGain(s), cnt = list.filter((x) => x.key === `circle/${CNT.file}`);
+    if (cnt.length) { const v = countVol(s, st, cnt.map((x) => x.at), gain); for (const x of cnt) x.vol = v; }
+    return { list, gain };
   }
+  const sfxGain = (s) => recRms(s.rec, s.play && s.play.cut != null ? s.play.cut : s.start, s.play && s.play.end != null ? s.play.end : s.end) / SFX.songRms;
   // when the result shows its number in a clip (clip time): R0 and the count-up
   // when a song's total counts up in a film: as the result has counted its number up (~2.2 s after it shows), but early
   // enough for the "+…%" (2.6 s) to finish before the clip does — a player who skips the result leaves little of it

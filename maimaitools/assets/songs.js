@@ -9,7 +9,10 @@
      MaiSongs.jacketUrl(song) · MaiSongs.rank(achievement) · MaiSongs.DIFF
      MaiSongs.library(song, type) → Promise<[{ id, title, channel, kind: 'lib' }]>   (the library's copies, best first)
      MaiSongs.sources(song, seconds) → Promise<[{ id, title, channel, dur, kind }]>   (YouTube's uploads, best first)
-     MaiSongs.audio(source, signal) → Promise<Blob>              (either one's sound, AAC) */
+     MaiSongs.audio(source, signal) → Promise<Blob>              (either one's sound, AAC)
+     MaiSongs.beat(source) → Promise<[{ name, level, bpm, origin, clicks }] | null>   (a library copy's charts: each one's
+                                                                  first BPM, where its beats start in that sound, the game's
+                                                                  own count-in clicks) */
 const MaiSongs = (() => {
   'use strict';
   const API = '/maimai/api/', DL = '/download/api/';
@@ -140,6 +143,18 @@ const MaiSongs = (() => {
     return new Blob([b], { type: 'audio/mp4' });
   }
 
-  return { DIFF, ORDER, load, descriptors, search, byJacket, byId, sheet, sheets, jacketUrl, rank, library, sources, audio, fold, get list() { return list; } };
+  // a library copy's charts as a count-in needs them — once per copy (asked again after a failure); null: not known
+  const beats = new Map();
+  function beat(c) {
+    if (!c || c.kind !== 'lib') return Promise.resolve(null);
+    if (!beats.has(c.id)) {
+      const p = fetch(`${API}audio/${c.id}/beat`).then((r) => (r.ok ? r.json() : null)).then((d) => (d && Array.isArray(d.charts) && d.charts.length ? d.charts : null), () => null);
+      p.then((x) => { if (!x && beats.get(c.id) === p) beats.delete(c.id); });
+      beats.set(c.id, p);
+    }
+    return beats.get(c.id);
+  }
+
+  return { DIFF, ORDER, load, descriptors, search, byJacket, byId, sheet, sheets, jacketUrl, rank, library, sources, audio, beat, fold, get list() { return list; } };
 })();
 self.MaiSongs = MaiSongs;
