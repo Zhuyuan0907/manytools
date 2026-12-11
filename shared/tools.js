@@ -20,7 +20,8 @@
     { id: 'video', name: '影片碼率壓縮', group: 'video', path: '/video', local: '../videotools/index.html', takes: ['video'], count: 'video' },
     { id: 'convert', name: '影片轉檔', group: 'video', path: '/convert', local: '../convtools/index.html', takes: ['video'], count: 'video', added: '2026-11-13' },
     { id: 'cut', name: '影片剪輯', group: 'edit', path: '/cut', local: '../cuttools/index.html', takes: ['video', 'image'], count: 'video', desk: true, added: '2026-11-13' },
-    { id: 'maimai', name: 'maimai 剪輯', group: 'edit', path: '/maimai', local: '../maimaitools/index.html', takes: ['video'], count: 'video', desk: true, added: '2026-12-06' },
+    // (maimai on a phone: its own guided flow since v8 — on the home page, though a file dropped there isn't handed to it)
+    { id: 'maimai', name: 'maimai 剪輯', group: 'edit', path: '/maimai', local: '../maimaitools/index.html', takes: ['video'], count: 'video', added: '2026-12-06' },
     { id: 'pdf', name: 'PDF 壓縮・拆分', group: 'pdf', path: '/pdf', local: '../pdftools/local/index.html', takes: ['pdf'], count: 'pdf' },
     { id: 'watermark', name: 'PDF 浮水印', group: 'pdf', path: '/watermark', local: '../watermarktools/index.html', takes: ['pdf'], count: 'pdf' },
     { id: 'avatar', name: 'Gravatar 頭貼查詢', group: 'face', path: '/avatar', local: '../avatartools/index.html', takes: [], count: 'avatar' },

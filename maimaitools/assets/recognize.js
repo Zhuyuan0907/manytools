@@ -4,7 +4,8 @@
    are matched here, against 16×16 descriptors the page fetched once.
    page → { file, songs: [{ id, cut, T0, end, R0, R1 }], db: { n, data (ArrayBuffer, Int8 16×16×3 each) }, screen (its
           URL), refs: [{ t }] (analyze.js's ringRefs: where a clear ring was seen), duo (two players' screens side by
-          side), me (0 | 1: which of them is the user's, left or right) } · { cancel }
+          side), me (0 | 1: which of them is the user's, left or right), light (fewer result frames: a phone short of
+          memory) } · { cancel }
    → page { type: 'song', id, info } · { type: 'progress', p } · { type: 'done' } · { type: 'error', message }
    info: { jk: [{ k, r, track, result }] (best first; k = the jacket's index), diff, type ('dx' | 'std' | null),
            ach: { value, text, conf, votes, of, rival (the next reading's weight over this one's, every screen tried) } | null,
@@ -86,7 +87,7 @@ importScripts('/video/lib/mediabunny.min.js');
   }
   const vote = (xs) => { const m = new Map(); for (const x of xs) if (x != null) m.set(x, (m.get(x) || 0) + 1); let b = null; for (const [k, n] of m) if (!b || n > b[1]) b = [k, n]; return b ? b[0] : null; };
 
-  async function run({ file, songs, db, refs, duo, me }) {
+  async function run({ file, songs, db, refs, duo, me, light }) {
     const duoMe = me === 1 ? 1 : 0;
     const input = new MB.Input({ source: new MB.BlobSource(file), formats: MB.ALL_FORMATS });
     try {
@@ -192,7 +193,8 @@ importScripts('/video/lib/mediabunny.min.js');
         const resTs = [];
         // (up to 12 s in: some streams hold the play's own end — the live number, the title written large — a while
         // before the result itself comes)
-        if (R0 != null) for (let t = R0 + 1.6; t <= Math.min(R1 - 0.3, R0 + 12) && resTs.length < 9; t += 1.2) resTs.push(t);
+        // (light: a phone whose tab was closed for memory the last time — six frames of the result, not nine)
+        if (R0 != null) for (let t = R0 + 1.6; t <= Math.min(R1 - 0.3, R0 + 12) && resTs.length < (light ? 6 : 9); t += 1.2) resTs.push(t);
         const midTs = cut != null && end != null && end - cut > 20 ? [(cut + end) / 2, (cut + end) / 2 + 0.9] : [];
         const trackImgs = trackTs.length ? (await frames(track, trackTs, W, H)).filter(Boolean) : [];
         const resImgs = resTs.length ? (await frames(track, resTs, W, H)).filter(Boolean) : [];

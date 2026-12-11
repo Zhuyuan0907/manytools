@@ -76,6 +76,11 @@
   let room = null;
   const checkRoom = () => { if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then((e) => { room = e.quota - e.usage; if (S.step === 3) render(); }).catch(() => {}); };
   const ON_PHONE = matchMedia('(max-width: 640px)');
+  // a phone (a finger on a small screen — shared/tools.js's test, decided once): its own guided flow, assets/phone.js,
+  // over the same engine — one heavy job at a time (a phone closes a tab past ~1.5 GB), each song copied as it was
+  // filmed, nothing drawn on it, kept a few days for sharing (the desktop's editor and exports aren't used there)
+  const PHONE = !!window.MaiPhone && matchMedia('(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px)').matches;
+  let phone = null;
 
   // Safari: after a drag and drop, the next press comes as a mousedown with no pointerdown (the pointer still thought
   // down from the drag), and the handle wouldn't move — a pointerdown made up from the mousedown (cuttools does the same)
@@ -145,6 +150,7 @@
     return ready && !busy && chosen().length > 0;
   }
   function goto(n) {
+    if (phone) { S.step = n; render(); return; }
     if (!allowed(n)) return;
     const was = S.step;
     if (n === 3 && was !== 3) checkRoom();
@@ -171,6 +177,7 @@
     setText($('#mStep'), !r ? 'maimai 剪輯' : S.recs.length > 1 ? `${r.name} 等 ${S.recs.length} 支` : r.name);
   }
   function render() {
+    if (phone) { phone.render(); return; }
     renderStepper();
     if (S.step === 1) renderStep1();
     if (S.step === 2) renderEdit();
@@ -288,6 +295,8 @@
       // (a picture this browser can't decode — an iPhone's HEVC in Chrome on Linux: the sound alone can't tell a song
       // from the menus, whose music is as loud, and nobody could check the clips without seeing them)
       if (d.type === 'info' && d.video && d.video.canDecode === false) fail(rec, noPicture(d.video.codec));
+      // (a phone and 4K: a song is over 1 GB — more than a phone shares — and each frame read is four times the memory)
+      else if (d.type === 'info' && PHONE && d.video && Math.min(d.video.width, d.video.height) > 1440) fail(rec, '這是 4K 錄影：一首就超過 1 GB，手機分享不了。請改用 1080p 錄，或用電腦打開');
       else if (d.type === 'info') { rec.info = d; renderStep1(); }
       else if (d.type === 'progress') { rec.p = d.p; tick1(rec); }
       else if (d.type === 'thumbs') putThumbs(rec, d);
@@ -302,6 +311,8 @@
   // Linux doesn't. The camera can also film H.264, which every browser decodes.)
   function noPicture(codec) {
     const name = CODEC[codec] || String(codec || '').toUpperCase();
+    // (half of Android phones can't decode an iPhone's 10-bit HEVC)
+    if (PHONE) return codec === 'hevc' ? '這支手機解不開這支錄影的畫面（HEVC）。iPhone 可以把「設定 › 相機 › 格式」改成「最相容」再錄，或用電腦打開' : `這支手機解不開這支錄影的畫面（${name}），請用電腦打開`;
     return codec === 'hevc'
       ? `這個瀏覽器解不開這支影片的畫面（${name}）。請改用 Safari，或 Mac、Windows 上的 Chrome／Edge；也可以把 iPhone 的「設定 › 相機 › 格式」改成「最相容」再錄`
       : `這個瀏覽器解不開這支影片的畫面（${name}），請換一個瀏覽器試試`;
@@ -358,15 +369,16 @@
     recogWait.push(rec);
     pumpRecog();
   }
+  const scanning = () => S.recs.some((r) => r.status === 'run' || r.status === 'wait' || r.status === 'fetch');
   async function pumpRecog() {
-    if (recogBusy) return;
+    if (recogBusy || (PHONE && scanning())) return;
     const rec = recogWait.shift();
     if (!rec) return;
     if (!S.recs.includes(rec)) { pumpRecog(); return; }
     recogBusy = rec; rec.recog = 'run'; rec.recogP = 0;
     let db = null;
     try { db = await MaiSongs.descriptors(); } catch { db = null; }
-    const finish = (state) => { rec.recog = state; if (rec.recogWorker) { rec.recogWorker.terminate(); rec.recogWorker = null; } recogBusy = null; soon(); pumpRecog(); };
+    const finish = (state) => { rec.recog = state; if (rec.recogWorker) { rec.recogWorker.terminate(); rec.recogWorker = null; } recogBusy = null; soon(); pumpRecog(); pumpAudio(); };
     if (!db || !S.recs.includes(rec)) { finish('skip'); return; }
     let w;
     try { w = new Worker(WORKER('wRecognize', 'assets/recognize.js')); } catch { finish('skip'); return; }
@@ -383,7 +395,7 @@
     w.postMessage({ file: rec.file, screen: new URL(WORKER('wScreen', 'assets/screen.js'), document.baseURI).href, db: { n: db.n, data: db.data.slice(0) },
       songs: songs.map((s) => ({ id: s.id, cut: s.play.cut, end: s.play.end, T0: s.ev.T0, R0: s.ev.R0, R1: s.ev.R1 })),
       refs: rec.f && rec.f.video && rec.f.video.ringRefs ? rec.f.video.ringRefs.map((r) => ({ t: r.t })) : [],
-      duo: !!rec.duo, me: rec.duo ? rec.duo.me : 0 });
+      duo: !!rec.duo, me: rec.duo ? rec.duo.me : 0, light: !!(phone && phone.light) });
   }
   // what the screens said, into the song: the jacket's song (with this chart, when it has several), its level; a song
   // fixed by hand stays as it is
@@ -500,7 +512,7 @@
     pumpAudio();
   }
   async function pumpAudio() {
-    if (audioBusy) return;
+    if (audioBusy || (PHONE && (recogBusy || recogWait.length || scanning()))) return;
     const s = audioWait.shift();
     if (!s) return;
     if (!S.songs.includes(s)) { pumpAudio(); return; }
@@ -591,7 +603,13 @@
     return got ? { c, blob, al: got.al && got.al.span ? got.al : null, pk: got.pk } : { error: '讀不了這個原曲' };
   }
   // align.js's worker: a song lined up, or the game's result music looked for (see sfxOf)
+  let alignLine = Promise.resolve();
   function alignCall(msg) {
+    // (a phone: one at a time — each decodes a stretch of the recording)
+    if (PHONE) { const p = alignLine.then(() => alignNow(msg)); alignLine = p.catch(() => {}); return p; }
+    return alignNow(msg);
+  }
+  function alignNow(msg) {
     if (!alignW) {
       alignW = new Worker(WORKER('wAlign', 'assets/align.js'));
       alignW.onmessage = (e) => { const d = e.data || {}, j = alignJobs.get(d.id); if (!j) return; alignJobs.delete(d.id); if (d.type === 'done') j.ok(d); else j.no(new Error(d.message)); };
@@ -676,6 +694,7 @@
       pg.getContext('2d').putImageData(new ImageData(all.slice(k * size, (k + 1) * size), th.w, th.h), (cell % PAGE) * th.w, Math.floor(cell / PAGE) * th.h);
       th.n = Math.max(th.n, i + 1);
     }
+    if (phone) phone.tick();
   }
   // where thumbnail i is: [canvas, x, y, w, h]
   function thumbAt(rec, i) {
@@ -737,6 +756,7 @@
   }
   // cheap update while analysing: the number and the bar
   function tick1(rec) {
+    if (phone) { phone.tick(); return; }
     if (S.step !== 1) return;
     const row = $(`.src[data-id="${rec.id}"]`);
     if (!row) return;
@@ -1422,9 +1442,10 @@
     $('#ruleText').replaceChildren(el('b', { text: ruleText(p.which, p.r) }));
     setText($('#ruleApply'), `其他 ${others} 首也這樣`);
   }
-  $('#ruleApply').addEventListener('click', () => {
+  $('#ruleApply').addEventListener('click', () => applyRule());
+  function applyRule() {
     const p = S.pending;
-    if (!p) return;
+    if (!p) return 0;
     S.rule[p.which === 'start' ? 's' : 'e'] = p.r;
     saveRule();
     let n = 0;
@@ -1434,10 +1455,12 @@
       n++;
     }
     S.pending = null;
+    if (phone) return n;
     recenter(selSong());
     renderEdit();
     toast(`其他 ${n} 首也調好了，下次的影片也會這樣`);
-  });
+    return n;
+  }
 
   // ---------- the monitor ----------
   const playBtn = $('#playBtn'), muteBtn = $('#muteBtn');
@@ -2257,7 +2280,7 @@
   // twice is left to the export)
   let cueT = 0;
   function cuePump() {
-    if (S.out.sfx === false || !onServer || cueT) return;
+    if (S.out.sfx === false || !onServer || cueT || (PHONE && (audioBusy || audioWait.length || recogBusy || recogWait.length))) return;
     cueT = setTimeout(() => {
       cueT = 0;
       sfxBlobs().then((b) => {
@@ -2543,7 +2566,8 @@
     });
   }
   $('#stopRun').addEventListener('click', () => { S.stop = true; if (exWorker) exWorker.postMessage({ cancel: true }); });
-  $('#restart').addEventListener('click', () => {
+  $('#restart').addEventListener('click', () => restart());
+  function restart() {
     letGo(S.queue);
     for (const r of S.recs) { if (r.worker) r.worker.terminate(); if (r.recogWorker) r.recogWorker.terminate(); if (r.fetcher) r.fetcher.terminate(); if (r.url) URL.revokeObjectURL(r.url); dropDisk(r); }
     recogWait.length = 0; recogBusy = null; audioWait.length = 0;
@@ -2551,21 +2575,53 @@
     Object.assign(S, { recs: [], songs: [], cur: null, sel: null, hasRun: false, queue: [], pending: null, auto: true, kopPick: null });
     loadMonitor(null);
     goto(1);
-  });
+  }
   // an export done with: its download links, and its songs in the browser's private files (they were downloaded from
   // there) — a minute later, in case a download is still reading one
   function letGo(queue) {
     const urls = queue.map((j) => j.result && j.result.url).filter(Boolean), names = queue.map((j) => j.result && j.result.entry).filter(Boolean);
     if (urls.length || names.length) setTimeout(() => { urls.forEach((u) => URL.revokeObjectURL(u)); if (names.length) cleanDisk(names); }, 60000);
   }
-  // songs in the browser's private files: these names (this tab's), or every one (what earlier visits left)
+  // a phone's song, made: one output, nothing drawn on it — its picture copied as it was filmed (HDR, either way up), its
+  // sound done again with the clean audio and the game's sounds, faded in and out — straight into the private files
+  // (never memory: a phone has little), by a worker of its own, gone after → { p: Promise<export.js's done>, cancel }
+  function exportOne(s, st, name, onP) {
+    let w = null, stop = false;
+    const p = (async () => {
+      const { items } = await itemsFor([s], st, false);
+      if (stop) throw Object.assign(new Error('已取消'), { canceled: true });
+      return new Promise((ok, no) => {
+        let got = null, err = null;
+        try { w = new Worker(WORKER('wExport', 'assets/export.js')); } catch { no(new Error('這個瀏覽器不能在背景做影片')); return; }
+        w.onmessage = (e) => {
+          const d = e.data || {};
+          if (d.type === 'progress') onP(d.p);
+          else if (d.type === 'done') got = d;
+          else if (d.type === 'error') err = d;
+          else if (d.type === 'end') { w.terminate(); if (got) ok(got); else no(Object.assign(new Error((err && err.message) || '做不出來'), { canceled: !!(err && err.canceled) })); }
+        };
+        w.onerror = (e) => { e.preventDefault(); w.terminate(); no(new Error('做影片時出了問題')); };
+        w.postMessage({ jobs: [{ id: 1, name, items, opts: { fade: 0.5, maxShort: 0, keepHdr: true, audioFade: true, phone: true, live: st.live, size: null } }] });
+      });
+    })();
+    return { p, cancel: () => { stop = true; if (w) w.postMessage({ cancel: true }); } };
+  }
+  // what a phone keeps of its songs for sharing later (phone.js's list): their names in the private files, 3 days
+  const KEPT_DAYS = 3;
+  function keptNames() {
+    try { const l = JSON.parse(localStorage.getItem('zt-maimai-made') || '[]'); return Array.isArray(l) ? l.filter((x) => x && x.entry && Date.now() - x.t < KEPT_DAYS * 864e5).map((x) => x.entry) : []; } catch { return []; }
+  }
+  // (sharing on a phone reads the whole file into memory: the idle sound worker goes first)
+  function freeWorkers() { if (alignW && !alignJobs.size) { alignW.terminate(); alignW = null; } }
+  // songs in the browser's private files: these names (this tab's), or every one (what earlier visits left) but those
+  // a phone keeps
   function cleanDisk(names) {
     return new Promise((done) => {
       try {
         const w = new Worker(WORKER('wExport', 'assets/export.js')), t = setTimeout(() => { w.terminate(); done(); }, 5000);
         w.onmessage = (e) => { if (e.data && e.data.type === 'cleaned') { clearTimeout(t); w.terminate(); done(); } };
         w.onerror = (e) => { e.preventDefault(); clearTimeout(t); w.terminate(); done(); };
-        w.postMessage({ clean: names || true });
+        w.postMessage({ clean: names || true, keep: names ? null : keptNames() });
       } catch { done(); }
     });
   }
@@ -2597,6 +2653,14 @@
   window.addEventListener('beforeunload', (e) => { if (S.running || S.recs.some((r) => r.status === 'run' || r.status === 'fetch')) { e.preventDefault(); e.returnValue = ''; } });
   // (for the tests: the state, read only)
   window.__maimai = S;
+  if (!PHONE) delete document.documentElement.dataset.phone;
+  else {
+    document.documentElement.dataset.phone = '';
+    phone = window.MaiPhone({ S, MB, MD, el, $, $$, toast, fmtBytes, fmtDur, fmtTc, clamp, setText, onServer, KEPT_DAYS,
+      songsOf, chosen, numberOf, titleOf, songOf, entryOf, addFiles, removeRec, restart, setSong, setMe, rival, achOk, achDoubt, flagOf, checksOf, JUDGE,
+      drawThumb, listThumb, thumbAt, setEdge, applyRule, ruleText, cuePump, cuesOf, sfxBlobs, cuePlan, fx: () => sfxGot, hasClean, useSource, queueAudio, exportOne, cleanDisk, count, saveOut, freeWorkers,
+      work: () => ({ scan: scanning(), read: !!recogBusy || recogWait.length > 0, audio: audioBusy || audioWait.length > 0 }) });
+  }
   cleanLeftovers();
   loadStats();
   render();

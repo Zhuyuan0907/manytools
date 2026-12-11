@@ -17,9 +17,10 @@
    each to its own `live`. Only the recording's date goes into the files, never the phone's location.
    Each output is written where the page says: the file it chose (Chrome, Edge), else the browser's private files
    (OPFS, folder 'maimai-out'), else memory; it never leaves the computer.
-   page → { jobs: [{ id, name, handle?, items, opts }] } · { cancel: true } · { clean: true } · { clean: [entry…] }
+   page → { jobs: [{ id, name, handle?, items, opts }] } · { cancel: true } · { clean: true, keep?: [entry…] } · { clean: [entry…] }
      items: [{ kind: 'clip', file, start, end, badge?, hud?, vs?, mix?, sfx?, finale?, fadeOut? } | { kind: 'card', dur, bmp, total? }]
-     opts: { fade, maxShort, keepHdr, live, size?: { w, h }, fps? }
+     opts: { fade, maxShort, keepHdr, live, size?: { w, h }, fps?, audioFade? (a song copied, only its sound faded — a phone's),
+       phone? (never in memory: a phone has little — no room is said instead) }
      badge: { bmp, x, y, t0 } · vs: { bmp, x, y, at } (two players' results) · mix: { ref (Blob), offset, drift, mid, a, b, recRms }
      sfx: { gain (without a mix: the game's level → the recording's), list: [{ key, ref (Blob), at (recording time of its
        start), end, loop? (s: past its end it goes on from end − loop), live, fo (its fade at end), vol? (over the game's
@@ -667,7 +668,7 @@ importScripts('/video/lib/mediabunny.min.js');
     // one song with nothing drawn on it goes through Conversion — its picture copied when there's no fade or an HDR
     // picture is kept; anything more (a song card, a film) is rendered
     const single = job.items.length === 1 && !c0.badge && !c0.hud && !c0.vs && !c0.finale;
-    const copy = single && (!(o.fade > 0) || (o.keepHdr && s0.hdr));
+    const copy = single && (!(o.fade > 0) || o.audioFade || (o.keepHdr && s0.hdr));
     let start = Math.max(0, +c0.start || 0);
     const end = Math.min(s0.duration, +c0.end);
     if (!(end - start >= 0.1)) throw new Error('這段太短了');
@@ -695,13 +696,15 @@ importScripts('/video/lib/mediabunny.min.js');
       const safe = String(job.name || 'song.mp4').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(-120);
       // (about how big it gets: the bit rate at most, or the file's own rate when copied)
       const bytes = 1.1 * total * (copy ? s0.size / s0.duration : (sizeOf(s0.w, s0.h, s0.fps, o.maxShort).bitrate + 192e3) / 8);
-      try { sink = await toDisk(`${Date.now().toString(36)}-${++serial}-${safe}`, bytes); } catch { sink = inMemory(); }
+      try { sink = await toDisk(`${Date.now().toString(36)}-${++serial}-${safe}`, bytes); }
+      catch (e) { if (o.phone) throw new Error(e && e.message === 'no room' ? '手機空間不夠' : '存不進手機（無痕分頁放不下影片）'); sink = inMemory(); }
     }
     try {
       try { await runIt(sink); }
       catch (e) {
         if (halted() || !sink.failed) throw e;
         if (!sink.disk) throw new Error(`存不進選的檔案（${(sink.failed && sink.failed.message) || '寫入失敗'}）`);
+        if (o.phone) throw new Error('手機空間不夠');
         // no room in the private files (a private window has little): again, in memory
         await sink.drop();
         sink = inMemory();
@@ -741,10 +744,14 @@ importScripts('/video/lib/mediabunny.min.js');
     closeAll();
     post({ type: 'end' });
   }
-  async function clean(names) {
+  async function clean(names, keep) {
     try {
       const root = await navigator.storage.getDirectory();
-      if (names) {
+      if (!names && keep && keep.length) {
+        // (every one but a phone's songs kept for sharing)
+        const dir = await root.getDirectoryHandle(DIR).catch(() => null);
+        if (dir) for await (const name of dir.keys()) { if (!keep.includes(name)) { try { await dir.removeEntry(name); } catch {} } }
+      } else if (names) {
         // (just these: the page's own songs, another tab's stay)
         const dir = await root.getDirectoryHandle(DIR).catch(() => null);
         if (dir) for (const name of names) { try { await dir.removeEntry(name); } catch {} }
@@ -767,7 +774,7 @@ importScripts('/video/lib/mediabunny.min.js');
       if (outputNow) outputNow.cancel().catch(() => {});
       return;
     }
-    if (d.clean) chain = chain.then(() => clean(Array.isArray(d.clean) ? d.clean : null));
+    if (d.clean) chain = chain.then(() => clean(Array.isArray(d.clean) ? d.clean : null, Array.isArray(d.keep) ? d.keep : null));
     else if (Array.isArray(d.jobs)) { const n = ++received; chain = chain.then(() => run(d, n)); }
     chain = chain.catch((err) => post({ type: 'error', id: null, message: String((err && err.message) || err), canceled: false }));
   };

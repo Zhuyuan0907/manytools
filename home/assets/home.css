@@ -108,7 +108,8 @@ html:not(.js) :is(.switch, .drop) { display: none; }
 @media (hover: none) and (pointer: coarse) { .on-pc { display: none; } .on-pad { display: inline; } }
 html[data-phone] :is(.on-pc, .on-pad) { display: none; }
 html[data-phone] .on-phone { display: inline; }
-/* the desk tools (照片挑選, 影片剪輯, maimai 剪輯) aren't offered on a phone at all: their cards, choices and icons
+/* the desk tools (照片挑選, 影片剪輯; maimai 剪輯's choice for a dropped file — its card stays: a phone has its own flow
+   there) aren't offered on a phone at all: their cards, choices and icons
    (html[data-phone], from ZT.PHONE — the same test in the CSS and the JS) */
 html[data-phone] .desk-tool { display: none !important; }
 /* …and a group of nothing but those (剪輯) with them */

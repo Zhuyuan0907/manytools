@@ -20,6 +20,9 @@
 <link rel="stylesheet" href="/fonts/noto-sans-tc.css">
 <link rel="stylesheet" href="/fonts/source-sans-3.css">
 <link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/phone.css">
+<!-- (a phone gets its own flow, assets/phone.js: marked before the first paint) -->
+<script>if (matchMedia('(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px)').matches) document.documentElement.dataset.phone = '';</script>
 </head>
 <body>
 <div class="app">
@@ -217,6 +220,7 @@
 <script src="assets/detect.js"></script>
 <script src="assets/songs.js"></script>
 <script src="assets/overlay.js"></script>
+<script src="assets/phone.js"></script>
 <script src="assets/app.js"></script>
 <script src="/shared/handoff.js" data-tool="maimai" data-input="#fileInput"></script>
 <script src="/shared/mobile-nav.js"></script>
