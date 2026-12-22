@@ -6,7 +6,7 @@
    anything missing); with photo: true also PHOTO_DESC there, the words under a shared /photo link. */
 (function (root) {
   'use strict';
-  // the home page's three cakes, by the file a visitor has, and the kinds of file (EXT) each one's filling runs out for
+  // the home page's three groups, by the file a visitor has, and the kinds of file (EXT) each one is for
   var GROUPS = [{ id: 'video', label: '影片', kinds: ['video', 'audio'] }, { id: 'photo', label: '照片', kinds: ['image', 'raw', 'zip'] }, { id: 'pdf', label: 'PDF', kinds: ['pdf'] }];
   // takes: the kinds of file it accepts from the home page · photo: also in the 拍攝 view (/photo) · desk: not on phones
   // (a finger on a small screen can't really use it) · own: on a phone it asks for the file itself (a film of several GB

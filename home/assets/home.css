@@ -1,284 +1,48 @@
-/* ZhuyuanTools home. Everything is sized in --u, one design pixel that grows with the window; each arrangement (a computer, a
-   tablet lying down, a tablet held upright, a phone, a phone lying down) sets --u and its own measures at the top of its
-   block. No page scroll on computers and tablets, also with six tools in a column (--n); a fourth kind of file has its sizes for
-   tablets below, a computer and a phone lying down would still need theirs. So would a sixth 拍攝 tool: its five are as large as they fit.
-   The cakes are drawings in the page (made by src/cakes.py), the filling is drawn by filling.js around the rows it finds.
-   html: .js · .poured (the filling is drawn; until then plain colour stands behind the names) · [data-view=all|photo] · [data-phone] · [data-state=hold|ask|sorry] and [data-hold=video|photo|pdf|any] (home.js) */
-@font-face { font-family: 'ZY Title'; src: url(/fonts/home/title.e69f84f4.woff2) format('woff2'); font-display: block; }
-@font-face { font-family: 'ZY Name'; src: url(/fonts/home/name.79f1d2d6.woff2) format('woff2'); font-display: block; ascent-override: 84%; descent-override: 12%; line-gap-override: 0%; }
-@font-face { font-family: 'ZY Num'; src: url(/fonts/home/text.8c054c74.woff2) format('woff2'); font-display: swap; unicode-range: U+30-39, U+2C; }
-@font-face { font-family: 'ZY Text'; src: url(/fonts/home/text.8c054c74.woff2) format('woff2'); font-display: swap; ascent-override: 92%; descent-override: 24%; line-gap-override: 0%; }
-:root {
-  color-scheme: only light;          /* a browser that darkens pages by itself would make the names unreadable */
-  --head: 'ZY Name', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
-  --k: 1; --vh: 1vh; --high: calc(var(--vh) * 100 * var(--k));          /* the window's height, more of it when the visitor zooms in (home.js): then the page scrolls down */
-  --u: min(100vw / 1440, var(--high) / 789);          /* one design pixel: everything grows with the window */
-  --ground: #b5e4cf; --shade: #9ed5bc; --ink: #38190a; --quiet: #54452f; --dough: #fdeabb; --rim: #f4c275; --burnt: #5b260c;
-  --bean: #87343f; --cust: #ffd45c; --taro: #bca1e6; --cream: #fff3d9;
-  --s: calc(var(--u) * 1.02); --cake: 180; --over: calc(var(--s) * 13);                                 /* one unit of the cake drawings (a cake is 208 wide), and how many of them stand above the first tool */
-  --name: min(var(--u) * 61, var(--row) * .58); --fact: max(16px, var(--u) * 17); --near: calc(var(--u) * 3); --small: max(14px, var(--u) * 15);
-  --n: 5; --row: min(var(--u) * 106, (var(--high) - var(--u) * 246) / var(--n)); --pad: calc(var(--u) * 23);      /* --n: the most tools in one column */
-}
-@supports (height: 1svh) { :root { --vh: 1svh; } }          /* a tablet's browser bar never covers the page's foot */
+/* ZhuyuanTools home: what its two looks share. The layout is in box.css (a toolbox) or duck.css (three things on a table); only
+   one of them is loaded, see the first script of the page.
+   html: .js · [data-look=box|duck] · [data-view=all|photo] · [data-phone] · [data-state=hold|ask|sorry] and [data-hold=video|photo|pdf|any]
+   (home.js) · duck only: [data-open=video|photo|pdf]. A tool that doesn't take the file at hand is .no, the likeliest one .best. */
+@font-face { font-family: Name; src: url(/fonts/home/name.87661d57.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: Text; src: url(/fonts/home/text.672eb462.woff2) format('woff2'); font-display: swap; }
+:root { --k: 1; --vh: 1vh; --high: calc(var(--vh) * 100 * var(--k));   /* the window's height, more of it when the visitor zooms in (home.js): then the page scrolls down */
+  --name: Name, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; --text: Text, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; }
+@supports (height: 1dvh) { :root { --vh: 1dvh; } }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html { background: var(--ground); -webkit-text-size-adjust: 100%; }
-body { color: var(--ink); font: var(--fact)/1.35 'ZY Text', 'PingFang TC', 'Microsoft JhengHei', sans-serif; font-synthesis: none; -webkit-tap-highlight-color: transparent; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { font-family: var(--text); font-weight: 400; font-synthesis: none; -webkit-tap-highlight-color: transparent; }
+a { color: inherit; text-decoration: none; }
+button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 ul { list-style: none; }
 i { font-style: normal; }
-a { color: inherit; text-decoration: none; }
-svg { display: block; overflow: visible; }
-button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.file { position: fixed; top: 0; }          /* (at the page's end it would make it a pixel longer) */
-.v-photo, [data-view=photo] .v-all, .shut, .asked, .ask, .ask button, .t-drop, .t-other, .t-down, .h-touch, .toast[hidden] { display: none; }
+b, strong, h1, h2 { font-weight: 400; }
+svg { display: block; }
+symbol, .pic svg, .obj { overflow: visible; }
+svg text { font-family: var(--name); }
+.tool, .face { -webkit-user-select: none; user-select: none; }
+.vh, .sheet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.file { position: fixed; left: 0; top: 0; }
+.page { min-height: calc(var(--vh) * 100); }
+
+/* the words that change */
+.v-photo, [data-view=photo] .v-all, .h-touch, .t-hold, .t-other, .t-down, .ask, .sorry, .toast[hidden], .sweep[hidden] { display: none; }
 [data-view=photo] .v-photo { display: inline; }
+[data-state=hold] .t-pick, [data-state=hold] .t-other, [data-state=ask] .t-pick { display: none; }
+[data-state=hold] .t-hold, [data-state=ask] .t-other { display: inline; }
+[data-state=ask] .t-down { display: block; }
+[data-state=sorry] .note { display: none; }
+[data-state=sorry] .sorry { display: block; }
+.note span, .sorry span { display: block; }
+@media (pointer: coarse) { .h-key { display: none; } .h-touch { display: inline; } .note .drag { display: none; } }
+[data-phone] .desk, html:not(.js) .put { display: none !important; }
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) { html:not(.js) .desk { display: none; } }
+[data-view=photo] .k-video, [data-view=photo] .k-pdf, [data-view=photo] li:not(.ph) { display: none !important; }
+/* a file's name can have any character, and the page's own fonts have only the page's: all of it in the system's, or it's a mix */
+.ask .what.any { font-family: 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; font-weight: 700; font-synthesis: weight; }
+/* (what the page swaps while files are held over it takes no pointer: an element that is gone is never left, see home.js) */
+[data-state=hold] :is(.ask, .note, .choose *) { pointer-events: none; }
 
-.page { display: grid; grid-template: minmax(var(--high), auto) / auto auto auto auto; justify-content: space-between; max-width: calc(var(--u) * 1660); margin: 0 auto; padding: 0 calc(var(--u) * 38) 0 calc(var(--u) * 42); }
-.stall { display: contents; }
-
-/* whose it is */
-.me { grid-area: 1 / 1; padding-top: calc(var(--u) * 34); white-space: nowrap; }
-.brand { font: max(14px, var(--u) * 25)/1 var(--head); }
-h1 { font: 400 calc(var(--u) * 82)/.93 'ZY Title', var(--head); margin: calc(var(--u) * 14) 0 calc(var(--u) * 20) calc(var(--u) * 3); }
-.first { letter-spacing: .095em; }
-.wheel { display: inline-block; width: .96em; height: .9em; vertical-align: -.09em; margin: 0 -.01em 0 .09em; }
-.mark { width: .93em; } [data-view=photo] .wheel { margin-left: .02em; }
-.say { font-size: max(14px, var(--u) * 18); line-height: 1.6; min-height: calc(var(--u) * 134); }
-/* 「輪子」, each on a small one */
-.w { display: inline-grid; place-content: center; width: 1.3em; height: 1.3em; margin: -.3em .1em; border-radius: 50%; background: #e39c43; box-shadow: 0 0 0 .1em var(--rim), 0 .12em 0 .08em #c98a3c; color: #4a1f08; font: 1em/1 var(--head); vertical-align: -.04em; } .w + .w { margin-left: 0; }
-.ask strong { display: block; font: 400 calc(var(--u) * 32)/1.16 'ZY Num', var(--head); letter-spacing: -.045em; margin-bottom: calc(var(--u) * 2); }
-[data-state=ask] .ask strong { font-size: calc(var(--u) * 41); }
-[data-state=ask] .ask strong:has(+ .why) { font-size: calc(var(--u) * 36); }
-.view { display: flex; font: max(16px, var(--u) * 25)/1 var(--head); --in: calc(var(--u) * 17); }
-.view a { display: grid; align-content: center; padding: calc(var(--u) * 11) var(--in); border-radius: calc(var(--u) * 13); text-decoration: underline; text-underline-offset: .3em; text-decoration-thickness: .1em; }
-.view a[aria-current] { background: var(--ink); color: var(--dough); text-decoration: none; }
-.view a:first-child:not([aria-current]) { margin-left: calc(var(--in) * -1); }
-.view a[aria-current]:not(:focus-visible) { border-radius: 46% 54% 50% 50% / 62% 55% 60% 50%; }          /* pressed by hand, like the cakes */
-
-/* three kinds, three fillings */
-.kind { position: relative; grid-row: 1; align-self: start; margin: calc(var(--u) * 18) 0 0 var(--over); padding: 0 var(--pad); color: var(--on); }
-.kind:nth-child(1) { grid-column: 2; } .kind:nth-child(2) { grid-column: 3; } .kind:nth-child(3) { grid-column: 4; }
-.k-video { --fill: var(--bean); --lip: #6b2631; --on: var(--cream); }
-.k-photo { --fill: var(--cust); --lip: #f0b334; --on: var(--ink); }
-.k-pdf { --fill: var(--taro); --lip: #9d7fd0; --on: var(--ink); }
-.k-audio { --fill: #565064; --lip: #413c4d; --on: var(--cream); }          /* the next kind: black sesame */
-/* the filling falls straight down from the left corner of the cut, so the cake stands out a little on that side */
-.kind h2 { margin-left: calc(var(--pad) * -1 - var(--s) * 3 - var(--over)); height: calc(var(--s) * var(--cake)); }
-.cake { width: calc(var(--s) * 208); }
-.lists { display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: space-between; column-gap: calc(var(--u) * 42); }
-.filling { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; }
-.top > path { fill: var(--fill); } .lip path { fill: var(--lip); }
-.bit path { fill: #9c4854; } .bit path + path { fill: none; stroke: #b87480; stroke-width: 1.7; stroke-linecap: round; } .bit.low path { fill: var(--lip); }
-.k-pdf .bit path { fill: #cfbdf0; } .k-pdf .bit.low path { fill: #a78ad8; } .speck { fill: #8f6fc0; }
-/* room to grow: more than five in a column and every row moves closer; when PDF needs the place, the shell goes up to the title */
-:root:not([data-view=photo]):has(li:nth-child(6)) { --n: 6; --near: 0px; } :root:not([data-view=photo]):has(li:nth-child(7)) { --n: 7; --name: min(var(--u) * 58, var(--row) * .54); } :root:not([data-view=photo]):has(li:nth-child(8)) { --n: 8; } :root:not([data-view=photo]):has(li:nth-child(9)) { --n: 9; }
-html:not(.poured) .lists { background: var(--fill); margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); border-radius: 0 0 calc(var(--u) * 30) calc(var(--u) * 30); box-shadow: 0 calc(var(--u) * 8) 0 var(--fill); }
-html:not(.poured) .kind h2::after { content: ''; position: absolute; z-index: -1; inset: calc(var(--s) * 146) 0 auto; height: calc(var(--s) * 60); background: var(--fill); border-radius: 0 calc(var(--s) * 40) 0 0; }
-
-.tool { --out: calc(var(--u) * 15); position: relative; isolation: isolate; display: grid; align-content: center; min-height: var(--row); margin: 0 calc(var(--out) * -1); padding: 0 var(--out); white-space: nowrap; }
-.tool b { display: flex; align-items: center; font: 400 var(--name)/1 var(--head); letter-spacing: -.05em; margin-left: -.04em; }
-.az { font-size: .7em; letter-spacing: -.02em; } .lo { letter-spacing: -.015em; } .lo:first-child { margin-left: .035em; } .sp { letter-spacing: -.2em; }
-.fact { line-height: 1.3; margin-top: var(--near); } .c { margin: 0 -.1em; }
-.new { display: grid; place-content: center; width: max(20px, .42em); height: max(20px, .42em); margin: 0 0 .06em .24em; border-radius: 50%; background: var(--rim); color: var(--burnt); letter-spacing: 0; }
-.new::before { content: '新'; font: max(14px, .27em)/1 var(--head); font-size: max(14px, calc(var(--name) * .275)); }
-/* the pointer lifts a piece of dough under the name (filling.js draws it to the body's own outline) */
-.spot { position: absolute; z-index: -1; pointer-events: none; fill: var(--dough); opacity: 0; }
-.tool:focus-visible, .tool.over { color: var(--ink); outline: 0; } .tool:focus-visible .spot, .tool.over .spot { opacity: 1; stroke: var(--ink); stroke-width: calc(var(--u) * 4); }
-/* so does a finger, and the tool that is usually meant lies on one by itself */
-.tool:active, .tool.best { color: var(--ink); } .tool:active .spot, .tool.best .spot { opacity: 1; }
-@media (hover: hover) { .tool:hover { color: var(--ink); } .tool:hover .spot { opacity: 1; } .lists:has(.tool:hover) .best:not(:hover, :focus-visible) .spot { opacity: 0; } .k-video .lists:has(.tool:hover) .best:not(:hover, :focus-visible) { color: var(--on); } }
-html:not(.poured) .tool:hover, html:not(.poured) .tool:focus-visible { background: var(--dough); border-radius: calc(var(--u) * 24); }
-
-/* the lower half of a cake with nothing in it yet: the visitor's file is the filling */
-.put { grid-area: 1 / 3 / 2 / 5; align-self: end; justify-self: end; display: flex; align-items: center; gap: calc(var(--u) * 26); margin-bottom: calc(var(--u) * 30); text-align: right; }
-.pan { position: relative; display: block; flex: none; width: calc(var(--u) * 244); color: var(--burnt); }
-.pan-t { position: absolute; inset: 9% 0 auto; height: 70%; display: grid; place-content: center; font: calc(var(--u) * 38)/1 var(--head); letter-spacing: -.05em; white-space: nowrap; }
-.pan .ground { fill: var(--shade); } .pan .fill { fill: var(--fill, var(--rim)); transform: scale(0); transform-origin: 0 6px; transition: transform .22s cubic-bezier(.2, .7, .3, 1); } .pan [class^=in-] { opacity: 0; }
-.lift, .pan-t, .floor { transition: transform .12s; }
-.pan:active .lift { transform: translateY(2px); } .pan:active .pan-t { transform: translateY(2px); }
-.note { font-size: max(16px, var(--u) * 17); }
-.note strong { display: block; font: 400 max(14px, var(--u) * 27)/1.2 var(--head); letter-spacing: -.02em; white-space: nowrap; }
-.whole { display: inline-block; white-space: nowrap; }
-.view a:focus-visible, .pan:focus-visible, .asked button:focus-visible, .ask button:focus-visible, .t-down:focus-visible { outline: calc(var(--u) * 4) solid var(--ink); outline-offset: calc(var(--u) * 3); border-radius: calc(var(--u) * 13); }
-@media (hover: hover) {
-  .pan:hover:not(:active) .lift { transform: translateY(-4px); } .pan:hover:not(:active) .pan-t { transform: translateY(calc(var(--u) * -1)); } .pan:hover .floor { transform: translateY(5px); }
-  .view a:not([aria-current]):hover { background: var(--dough); text-decoration: none; }
-}
-.view a:not([aria-current]):active { background: var(--dough); }
-.foot { grid-area: 1 / 1; align-self: end; margin-bottom: calc(var(--u) * 34); display: grid; font-size: var(--small); line-height: 1.5; color: var(--quiet); }
-.foot span:nth-child(3) { margin-top: .5em; }
-
-/* a file is held over the page: what can take it stands on filling, a cake that can't is closed */
-[data-hold] { --quiet: #38675a; } [data-hold] .tool.no { color: var(--quiet); } [data-hold] .tool.no .fact { visibility: hidden; } [data-hold] .tool.no:is(:hover, :focus-visible) { color: var(--ink); } [data-hold] .tool.no:is(:hover, :focus-visible) .fact { visibility: visible; }
-[data-hold] .tool.no .new { background: var(--shade); color: #54452f; }
-[data-hold] .kind:not(.mine) .cut { display: none; } [data-hold] .kind:not(.mine) .shut { display: block; }
-[data-hold=video] .pan { --fill: var(--bean); color: var(--cream); } [data-hold=photo] .pan { --fill: var(--cust); color: var(--ink); } [data-hold=pdf] .pan { --fill: var(--taro); color: var(--ink); }
-[data-hold]:not([data-hold=any]) .pan .fill { transform: none; }          /* any: the browser doesn't say yet what file it is */
-[data-hold=video] .in-video, [data-hold=photo] .in-photo, [data-hold=pdf] .in-pdf { opacity: 1; transition: opacity .12s .16s; }
-/* and the page says what to do in the place of its own words */
-[data-hold] .own, [data-state] .t-pick, [data-state=sorry] .fine { display: none; } [data-hold] .ask { display: block; }
-[data-state=hold] .t-drop, [data-state=ask] .t-other, [data-state=sorry] .t-other, [data-state=ask] .t-down { display: inline; }
-.asked button, .ask button, .t-down { text-decoration: underline; text-underline-offset: .25em; padding: 13px 12px; margin: -13px -12px; }
-.asked button:focus-visible, .ask button:focus-visible, .t-down:focus-visible { outline-width: 3px; outline-offset: -8px; } .ask button { position: relative; z-index: 2; }
-#ask > :not(button), #sorry { pointer-events: none; }          /* swapped while files are held over them (see dragleave in home.js) */
-
-/* what is happening for a moment: reading a folder, on the way to a tool */
-.toast { position: fixed; z-index: 8; left: 16px; right: 16px; bottom: max(24px, env(safe-area-inset-bottom)); width: fit-content; margin: 0 auto; padding: 14px 24px; border-radius: 16px; background: var(--ink); color: var(--dough); font: max(18px, var(--u) * 22)/1.3 'ZY Text', 'PingFang TC', 'Microsoft JhengHei', sans-serif; }
-
+.toast { position: fixed; z-index: 8; left: 16px; right: 16px; bottom: max(24px, env(safe-area-inset-bottom)); width: fit-content; margin: 0 auto; padding: 14px 24px; border-radius: 12px; background: var(--ink); color: #fff; font-size: max(17px, calc(var(--u) * 19)); line-height: 1.4; text-align: center; }
 .sweep { position: fixed; inset: 0; overflow: hidden; z-index: 9; pointer-events: none; }
-.sweep[hidden] { display: none; }
 .sweep i { position: absolute; left: 50%; top: 50%; }
-
-@media (min-aspect-ratio: 1551/1000) and (min-width: 1200px) {
-  .box { margin-left: -.065em; } .pai { margin-left: -.045em; }
-  .page:has(.k-pdf li:nth-child(4)) .put, .page:has(.l1 li:nth-child(5)) .put { grid-area: 1 / 1; justify-self: start; flex-direction: column-reverse; align-items: start; gap: calc(var(--u) * 10); margin-bottom: calc(var(--u) * 144); text-align: left; }
-  .page:has(.k-pdf li:nth-child(4)) .pan, .page:has(.l1 li:nth-child(5)) .pan { width: calc(var(--u) * 206); } .page:has(.k-pdf li:nth-child(4)) .pan-t, .page:has(.l1 li:nth-child(5)) .pan-t { font-size: calc(var(--u) * 32); }
-}
-
-/* on a computer the way back stands right after the question */
-@media (min-aspect-ratio: 1551/1000) and (min-width: 1200px) {
-  [data-state=ask] .t-down { display: none; } .ask button { display: inline; white-space: nowrap; } .ask .why { margin-right: .8em; } [data-state=ask] .ask strong:not(:has(+ .why)) { font-size: calc(var(--u) * 36); }
-}
-
-/* 拍攝: the photographers' five, larger, in the order of their work */
-[data-view=photo] .k-video, [data-view=photo] .k-pdf, [data-view=photo] .k-audio, [data-view=photo] li:not(.ph) { display: none; }
-[data-view=photo] .l1 { order: -1; }
-@media (min-aspect-ratio: 1551/1000) and (min-width: 1200px) {
-  [data-view=photo] { --s: calc(var(--u) * 1.12); --row: calc(var(--u) * 152); --name: calc(var(--u) * 104); --fact: max(16px, var(--u) * 24); --near: 0px; --pad: calc(var(--u) * 58); }
-  [data-view=photo] .page { justify-content: normal; grid-template-columns: calc(var(--u) * 296) auto; }
-  [data-view=photo] .k-photo { grid-column: 2 / 5; justify-self: start; } [data-view=photo] .put { grid-column: 1 / 5; flex-direction: column-reverse; gap: calc(var(--u) * 12); text-align: center; } [data-view=photo] .pan { width: calc(var(--u) * 250); } [data-view=photo] .pan-t { font-size: calc(var(--u) * 39); }
-  [data-view=photo] .lists { column-gap: calc(var(--u) * 112); }
-}
-
-/* tablets lying down and squarish windows: the title above, the bodies across the whole width */
-@media (max-aspect-ratio: 155/100), (max-width: 1199px) {
-  :root { --u: min(100vw / 1180, var(--high) / 820); --s: calc(var(--u) * .94); --row: min(var(--u) * 122, (var(--high) - var(--u) * 354) / var(--n)); --name: min(var(--u) * 58, var(--row) * .58); --pad: calc(var(--u) * 24); --kinds: 3; --near: calc(var(--u) * 2); }
-  .page { grid-template: auto 1fr auto / repeat(var(--kinds), auto); min-height: var(--high); max-width: calc(var(--u) * 1300); padding: 0 calc(var(--u) * 32); }
-  .me { grid-area: 1 / 1 / 2 / -1; width: 0; min-width: 100%; display: grid; grid-template: 'brand say view' auto 'h1 say view' auto / auto auto 1fr; column-gap: calc(var(--u) * 34); align-items: end; padding-top: calc(var(--u) * 22); }
-  .brand { grid-area: brand; font-size: max(14px, var(--u) * 21); }
-  h1 { grid-area: h1; margin: calc(var(--u) * 7) 0 0; font-size: calc(var(--u) * 70); } h1 br { display: none; }
-  .say { grid-area: say; font-size: max(14px, var(--u) * 16); line-height: 1.45; min-height: 0; } .ask strong { font-size: calc(var(--u) * 26); } [data-state=ask] .ask strong { font-size: calc(var(--u) * 32); } [data-state=ask] .ask strong:has(+ .why) { font-size: calc(var(--u) * 28); }
-  .view { grid-area: view; justify-self: end; } .view a:last-child:not([aria-current]) { margin-right: calc(var(--in) * -1); } .view a:first-child:not([aria-current]) { margin-left: 0; }
-  .kind { margin-top: calc(var(--u) * 14); } .kind:nth-child(n) { grid-row: 2; grid-column: 1; } .kind:nth-child(2) { grid-column: 2; } .kind:nth-child(3) { grid-column: 3; } .kind:nth-child(4) { grid-column: 4; }
-  .put { grid-area: 2 / 2 / 3 / -1; margin-bottom: 0; } .pan { width: calc(var(--u) * 220); } .pan-t { font-size: calc(var(--u) * 35); }
-  .foot { grid-area: 3 / 1 / 4 / -1; display: flex; justify-content: flex-end; margin: calc(var(--u) * 10) 0 calc(var(--u) * 14); } .foot span:nth-child(2) { margin-right: 1.4em; } .foot span:nth-child(3) { margin: 0 .3em 0 0; }
-  [data-view=photo] { --s: calc(var(--u) * 1.2); --row: calc(var(--u) * 116); --name: calc(var(--u) * 74); --fact: max(16px, var(--u) * 21); --near: calc(var(--u) * 1); --pad: calc(var(--u) * 50); }
-  [data-view=photo] .page { grid-template-columns: 100%; } [data-view=photo] .me, [data-view=photo] .foot { grid-column: 1; }
-  [data-view=photo] .k-photo { grid-area: 2 / 1; justify-self: start; } [data-view=photo] .put { grid-area: 2 / 1; }
-  [data-view=photo] .lists { column-gap: calc(var(--u) * 200); }
-}
-/* four kinds stand closer */
-@media (min-aspect-ratio: 881/1000) and (min-width: 900px) {
-  :root:has(.kind:nth-child(4)) { --kinds: 4; } .page:has(.kind:nth-child(4)) { max-width: calc(var(--u) * 1440); }
-}
-@media (min-aspect-ratio: 881/1000) and (max-aspect-ratio: 155/100) and (min-width: 900px) and (max-width: 1420px) {
-  :root:has(.kind:nth-child(4)) { --name: min(var(--u) * 47, var(--row) * .58); --pad: calc(var(--u) * 17); --s: calc(var(--u) * .9); } .page:has(.kind:nth-child(4)) { padding: 0 calc(var(--u) * 24); } .page:has(.kind:nth-child(4)) .tool { --out: calc(var(--u) * 10); }
-}
-
-@media (min-aspect-ratio: 881/1000) and (max-aspect-ratio: 155/100) and (min-width: 900px), (min-width: 900px) and (max-width: 1199px) and (min-aspect-ratio: 881/1000) {
-  .page:has(.k-pdf li:nth-child(4)) .put, .page:has(.l1 li:nth-child(5)) .put { grid-area: 1 / 1 / 2 / -1; justify-self: end; margin: 0 calc(var(--u) * 210) calc(var(--u) * -6) 0; }
-  .page:has(.k-pdf li:nth-child(4)) .pan, .page:has(.l1 li:nth-child(5)) .pan { width: calc(var(--u) * 148); }
-  .page:has(.k-pdf li:nth-child(4)) .pan-t, .page:has(.l1 li:nth-child(5)) .pan-t { font-size: calc(var(--u) * 22); }
-  .page:has(.k-pdf li:nth-child(4)) .note, .page:has(.l1 li:nth-child(5)) .note { display: none; }
-}
-
-/* squarish windows: 拍攝 takes the room */
-@media (min-aspect-ratio: 881/1000) and (max-aspect-ratio: 115/100) and (min-width: 900px) {
-  [data-view=photo] { --s: calc(var(--u) * 1.5); --row: calc(var(--u) * 158); --name: calc(var(--u) * 102); --fact: max(16px, var(--u) * 26); --pad: calc(var(--u) * 58); } [data-view=photo] .lists { column-gap: calc(var(--u) * 130); }
-}
-
-/* a tablet held upright: two by two, 影片 over PDF, 照片 over the shell */
-@media (max-aspect-ratio: 88/100), (max-width: 899px) and (min-height: 501px) {
-  :root { --u: min(100vw / 820, max(var(--vh) * 100 / 1180, .76px) * var(--k)); --s: calc(var(--u) * .8); --row: calc(var(--u) * 77); --name: calc(var(--u) * 44); --fact: max(16px, var(--u) * 16); --near: calc(var(--u) * 1); --pad: calc(var(--u) * 21); }
-  :root:not([data-view=photo]):has(li:nth-child(6)) { --row: calc(var(--u) * 62); --name: calc(var(--u) * 38); } :root:not([data-view=photo]):has(li:nth-child(7)) { --s: calc(var(--u) * .62); --row: calc(var(--u) * 49.5); --name: calc(var(--u) * 29); --near: 0px; } :root:not([data-view=photo]):has(li:nth-child(7)) .fact { line-height: 1.15; }
-  .page { grid-template: auto auto 1fr / auto auto; padding: 0 calc(var(--u) * 34); max-width: calc(var(--u) * 940); }
-  .me { grid-area: 1 / 1 / 2 / 3; grid-template: 'brand view' auto 'h1 say' auto / auto 1fr; column-gap: calc(var(--u) * 26); padding-top: calc(var(--u) * 18); }
-  .brand { font-size: calc(var(--u) * 25); align-self: center; } h1 { font-size: calc(var(--u) * 84); margin-top: calc(var(--u) * 10); }
-  .say { font-size: max(14px, var(--u) * 15.5); line-height: 1.5; justify-self: end; margin-bottom: calc(var(--u) * 6); } .w { width: 1.3em; height: 1.3em; margin: -.3em .03em; } .ask { width: 11.8em; } .ask strong { font-size: calc(var(--u) * 26); } [data-state=ask] .ask strong { font-size: calc(var(--u) * 35); } [data-state=ask] .ask strong:has(+ .why) { font-size: calc(var(--u) * 26); } [data-hold] .say { margin-bottom: calc(var(--u) * -8); }
-  .kind { margin-top: calc(var(--u) * 22); }
-  .kind:nth-child(1) { grid-area: 2 / 1; } .kind:nth-child(2) { grid-area: 2 / 2; } .kind:nth-child(3) { grid-area: 3 / 1; margin: calc(var(--u) * 32) 0 calc(var(--u) * 34) var(--over); } .kind:nth-child(4) { grid-area: 3 / 2; margin-top: calc(var(--u) * 32); }
-  .k-video, .k-pdf { width: max(var(--u) * 246, var(--fact) * 12.3 + var(--pad) * 2); } .lists { column-gap: calc(var(--u) * 16); }
-  .put { grid-area: 3 / 2; align-self: start; justify-self: center; flex-direction: column-reverse; gap: calc(var(--u) * 14); margin-top: calc(var(--u) * 50); text-align: center; }
-  .pan { width: calc(var(--u) * 290); } .pan-t { font-size: calc(var(--u) * 45); } .note strong { font-size: calc(var(--u) * 30); }
-  .foot { grid-area: 3 / 2; align-self: end; justify-self: center; display: block; text-align: center; margin-bottom: calc(var(--u) * 24); } .foot span:nth-child(2) { margin: 0; } .foot span:nth-child(2)::after { content: '\A'; white-space: pre; }
-  [data-view=photo] { --s: calc(var(--u) * 1.16); --row: calc(var(--u) * 142); --name: calc(var(--u) * 94); --fact: max(16px, var(--u) * 23); --near: calc(var(--u) * 1); --pad: calc(var(--u) * 42); }
-  [data-view=photo] .page { grid-template-rows: auto auto 1fr; } [data-view=photo] .k-photo { grid-area: 2 / 1; justify-self: stretch; } [data-view=photo] .lists { column-gap: 0; }
-  [data-view=photo] .put { grid-area: 3 / 1; justify-self: end; margin: calc(var(--u) * 14) calc(var(--u) * 6) 0 0; } [data-view=photo] .foot { grid-area: 3 / 1; justify-self: start; text-align: left; }
-}
-@media (max-aspect-ratio: 88/100) and (min-width: 740px) { .fact .v-all { display: none; } .lists { column-gap: calc(var(--u) * 38); } }
-@media (max-aspect-ratio: 88/100) and (min-width: 670px) {          /* with a fourth kind the shell stands beside it, smaller */
-  .page:has(.kind:nth-child(4)) { grid-template-rows: auto auto auto 1fr; } .kind:nth-child(4) { justify-self: start; width: max(var(--u) * 246, var(--fact) * 12.3 + var(--pad) * 2); }
-  .page:has(.kind:nth-child(4)) .put { grid-area: 3 / 2; justify-self: end; margin: calc(var(--u) * 150) 0 0; } .page:has(.kind:nth-child(4)) .pan { width: calc(var(--u) * 180); } .page:has(.kind:nth-child(4)) .pan-t { font-size: calc(var(--u) * 28); }
-  .page:has(.kind:nth-child(4)) .note .d-desk { display: none; } .page:has(.kind:nth-child(4)) .note strong { font-size: calc(var(--u) * 24); }
-  .page:has(.kind:nth-child(4)) .foot { grid-area: 4 / 1 / 5 / 3; margin: 0 0 calc(var(--u) * 16); } .page:has(.kind:nth-child(4)) .foot span:nth-child(2)::after { content: '　'; }
-  .page:has(.kind:nth-child(4)) .kind:nth-child(3) { margin-bottom: calc(var(--u) * 20); }
-}
-/* a phone: one body under the other, two tools to a line */
-@media (max-width: 669px) and (min-height: 501px), (max-width: 639px) {
-  :root { --u: min(100vw / 390, 1.25px * var(--k)); --s: calc(var(--u) * .46); --cake: 160; --row: max(52px, var(--u) * 61); --name: calc(var(--u) * 33); --fact: max(14px, var(--u) * 14); --small: max(14px, var(--u) * 13.5); --near: calc(var(--u) * 2); --pad: calc(var(--u) * 15); }
-  :root:not([data-view=photo]):has(li:nth-child(6)) { --row: max(52px, var(--u) * 61); --name: calc(var(--u) * 33); }
-  .page { grid-template: auto auto auto auto auto auto / 100%; justify-content: stretch; padding: 0 calc(var(--u) * 14) calc(var(--u) * 18); max-width: calc(var(--u) * 390); align-content: start; }
-  .me { grid-area: 1 / 1; grid-template: 'brand view' auto 'h1 h1' auto 'say say' auto / auto 1fr; padding: calc(var(--u) * 6) calc(var(--u) * 4) 0; }
-  .brand { font-size: calc(var(--u) * 19); } h1 { font-size: calc(var(--u) * 52); margin-top: 0; }
-  .say { font-size: 14px; justify-self: start; margin: calc(var(--u) * 2) 0 0; } [data-hold] .say { margin-bottom: 0; } .b1 { display: none; }
-  .view { font-size: calc(var(--u) * 20); --in: calc(var(--u) * 13); } .view a { padding-block: calc(var(--u) * 10); }
-  .kind:nth-child(n) { width: auto; grid-column: 1; margin: calc(var(--u) * 5) 0 0 var(--over); } .kind:nth-child(1) { grid-row: 2; } .kind:nth-child(2) { grid-row: 3; } .kind:nth-child(3) { grid-row: 4; } .kind:nth-child(4) { grid-row: 5; }
-  .lists, [data-view=photo] .lists { grid-auto-flow: row; grid-template-columns: calc(var(--u) * 183) auto; letter-spacing: -.012em; justify-content: start; column-gap: 0; } .lists ul { display: contents; }
-  .tool { --out: calc(var(--u) * 8); }
-  li { order: 7; } .l0 li:nth-child(1) { order: 1; } .l0 li:nth-child(2) { order: 2; } .l1 li:nth-child(2) { order: 3; } .l0 li:nth-child(3) { order: 4; } .l1 li:nth-child(3) { order: 5; } .l0 li:nth-child(4) { order: 6; }
-  /* the shell stands beside the first cake, small: on the first screen. A question takes its place */
-  .put { grid-area: 2 / 1; align-self: start; justify-self: end; flex-direction: row; text-align: right; gap: calc(var(--u) * 8); margin: calc(var(--u) * -1) calc(var(--u) * 1) 0 0; scroll-margin-bottom: calc(24px + env(safe-area-inset-bottom)); } .pan { width: calc(var(--u) * 106); } .pan-t { font-size: calc(var(--u) * 19); } .note strong { font-size: calc(var(--u) * 19); }
-  [data-state=ask] .put { display: none; } [data-state=sorry] .note { width: calc(var(--u) * 150); font-size: 14px; line-height: 1.3; } [data-state=sorry] .note strong { font-size: calc(var(--u) * 18); }
-  .foot { grid-area: 6 / 1; justify-self: start; text-align: left; margin: calc(var(--u) * 14) 0 0 calc(var(--u) * 4); }
-  [data-hold] .own { display: block; } [data-hold] .ask { display: none; }
-  .asked { display: block; position: absolute; left: calc(var(--s) * 208 + var(--u) * 14); top: calc(var(--u) * 5); color: var(--ink); font-size: 15px; line-height: 1.5; white-space: nowrap; } .asked strong { display: block; font: 400 calc(var(--u) * min(26, 240 / (var(--len, 5) * .8 + 6)))/1.2 'ZY Num', var(--head); letter-spacing: -.03em; } .asked .why { margin-right: 1em; }
-  [data-view=photo] { --s: calc(var(--u) * .6); --cake: 172; --row: calc(var(--u) * 92); --name: calc(var(--u) * 43); --fact: max(15px, var(--u) * 15); --near: calc(var(--u) * 3); --pad: calc(var(--u) * 18); }
-  [data-view=photo] .l1 li, [data-view=photo] .l1 li:nth-child(n) { order: 0; }
-  [data-view=photo] .k-photo { grid-area: 2 / 1; justify-self: stretch; }
-  [data-view=photo] .put { grid-area: 3 / 1; flex-direction: column-reverse; gap: calc(var(--u) * 6); margin: calc(var(--u) * 52) 0 0; justify-self: center; text-align: center; } [data-view=photo] .pan { width: calc(var(--u) * 214); } [data-view=photo] .pan-t { font-size: calc(var(--u) * 37); } [data-view=photo] .note strong { font-size: calc(var(--u) * 20); }
-  [data-view=photo] .foot { grid-area: 4 / 1; justify-self: center; text-align: center; margin: calc(var(--u) * 16) 0 0; }
-  [data-view=photo][data-state=ask] .foot { margin-top: calc(var(--u) * 48); }          /* (no shell between it and the filling then) */
-  .asked { right: 0; white-space: normal; } .asked strong, .asked .why, .asked button { white-space: nowrap; } .asked .why, .asked button { display: inline-block; } .asked button + button { margin-left: .6em; }
-  [data-view=photo] .asked { left: calc(var(--s) * 208 + var(--u) * 8); } [data-view=photo] .asked strong { font-size: calc(var(--u) * min(24, 214 / (var(--len, 5) * .8 + 6))); }
-  [data-hold] .kind:not(.mine) h2, [data-hold] .kind:has(.l0 li:first-child .no) h2 { height: calc(var(--s) * 176); }
-}
-/* a phone lying down: the title in one line, the bodies beside each other */
-@media (max-height: 500px) and (min-width: 640px) and (max-width: 1100px) {
-  :root { --u: min(100vw / 844, 1.15px * var(--k)); --s: calc(var(--u) * .46); --cake: 172; --row: max(44px, var(--u) * 64); --name: calc(var(--u) * 33); --fact: max(14px, var(--u) * 14); --small: max(14px, var(--u) * 13.5); --near: 1px; --pad: calc(var(--u) * 13); }
-  .page { max-width: none; padding: 0 calc(var(--u) * 14); }
-  .me { grid-template: 'h1 say view' auto / auto auto 1fr; align-items: center; column-gap: calc(var(--u) * 22); padding: calc(var(--u) * 6) 0 0; }
-  .brand { display: none; } h1 { font-size: calc(var(--u) * 40); margin: 0; } .say { font-size: 14px; line-height: 1.35; margin: 0; } .b1 { display: none; } .w { width: 1.3em; height: 1.3em; margin: -.3em .03em; }
-  .t-down { display: none !important; } [data-hold] .say { margin: 0; }
-  .ask br { display: none; } .ask strong, [data-state=ask] .ask strong:nth-child(n) { font-size: calc(var(--u) * 24); margin: 0; } .ask .why { margin-right: 1em; } .ask { width: auto; } .ask button { display: inline; }
-  .view { font-size: max(16px, var(--u) * 19); --in: calc(var(--u) * 13); } .view a { padding-block: calc(var(--u) * 10); }
-  .kind { margin-top: calc(var(--u) * 6); } .lists { column-gap: calc(var(--u) * 16); }
-  .tool { --out: calc(var(--u) * 7); } .fact { line-height: 1.2; }
-  .put { gap: calc(var(--u) * 12); margin-bottom: calc(var(--u) * -62); } .pan { width: calc(var(--u) * 146); } .pan-t { font-size: calc(var(--u) * 24); } .note strong { font-size: max(16px, var(--u) * 19); }
-  .foot { margin: calc(var(--u) * 72) 0 calc(var(--u) * 12); }
-  [data-view=photo] { --s: calc(var(--u) * .56); --row: calc(var(--u) * 80); --name: calc(var(--u) * 46); --fact: 15px; --pad: calc(var(--u) * 22); }
-  [data-view=photo] .lists { column-gap: calc(var(--u) * 90); } [data-view=photo] .put { margin-bottom: calc(var(--u) * -6); flex-direction: column-reverse; gap: calc(var(--u) * 6); } [data-view=photo] .foot { margin-top: calc(var(--u) * 22); }
-}
-@media (max-height: 500px) and (min-width: 640px) and (max-width: 1100px) { :root:has(.kind:nth-child(4)) { --pad: calc(var(--u) * 8); --kinds: 4; } .page:has(.kind:nth-child(4)) { padding: 0 calc(var(--u) * 10); } .page:has(.kind:nth-child(4)) .lists { column-gap: calc(var(--u) * 6); } }
-@media (max-height: 500px) and (min-width: 640px) and (max-width: 760px) { :root:not([data-view=photo]) { --pad: calc(var(--u) * 9); } :root:not([data-view=photo]) .lists { column-gap: calc(var(--u) * 7); } .tool { letter-spacing: -.02em; } }
-@media (max-height: 500px) and (min-width: 640px) and (max-width: 662px) { .fact .d-wide { display: none; } .me { column-gap: calc(var(--u) * 12); } h1 { font-size: calc(var(--u) * 37); } }
-
-/* a finger needs 44 px */
-@media (pointer: coarse) { .view a { min-width: 44px; min-height: 44px; } }
-/* the smallest windows and phones: the same words, a little closer, two of them shorter */
-@media (min-aspect-ratio: 881/1000) and (min-width: 900px) and (max-width: 1000px) { :root:not([data-view=photo]) { --fact: 14.5px; } }
-@media (max-width: 743px), (min-width: 1200px) and (max-width: 1270px) { .fact .v-all { display: none; } }
-@media (min-width: 1200px) and (max-width: 1270px) { h1 { font-size: calc(var(--u) * 78); } }
-@media (max-width: 359px) { .d-wide { display: none; } .asked { font-size: 14px; } .asked .why { margin-right: .5em; } .b1 { display: inline; } [data-view=photo] { --fact: 14px; } .fact { letter-spacing: -.05em; } }
-@media (max-width: 389px) { [data-view=photo] { --fact: 14px; } [data-view=photo] .lists { grid-template-columns: calc(var(--u) * 187) auto; } }
-/* a narrow window on a computer: all tools, two to a line */
-@media (max-width: 669px) and (min-height: 501px), (max-width: 639px) { html:not([data-phone]) .d-wide, html:not([data-phone]) .d-desk { display: none; } html:not([data-phone])[data-view=photo] .l1 li:nth-child(2) { order: -1; } }
-
-@media (max-width: 311px) { .lists, [data-view=photo] .lists { grid-template-columns: 100%; } }
-
-@media (pointer: coarse) { .h-key { display: none; } .h-touch { display: inline; } }
-[data-phone] .desk, [data-phone] .d-desk, [data-phone] .foot span:nth-child(n+3), html:not(.js) .pan, html:not(.js) .note .d-desk { display: none; }
-/* chosen colours of the visitor's own: which view one is in still shows. On paper: the names, without the fillings */
-@media (forced-colors: active) { .view a[aria-current] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
-@media print { .filling, .spot, .put, .view { display: none !important; } .kind { color: var(--ink) !important; } }
-@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) { html:not(.js) .desk, html:not(.js) .d-desk { display: none; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+/* Windows' high contrast paints every border and no background */
+@media (forced-colors: active) { .view a:not([aria-current]), .kind:not(.open) .label { border-color: Canvas !important; } [data-look=box] .view a[aria-current], .best .n { text-decoration: underline; } .choose { border: 2px solid ButtonText; } }

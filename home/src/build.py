@@ -1,80 +1,79 @@
 #!/usr/bin/env python3
-"""The home page: the table below + page.html + the drawings of cakes.py -> ../index.html, ../assets/logo.svg (the favicon),
-and three small fonts with only the characters the page uses -> /fonts/home/.
+"""The home page: the table below + page.html + the drawings -> ../index.html, ../assets/logo.svg (the favicon), and two small
+fonts with only the characters the page uses -> /fonts/home/.
     python3 home/src/build.py           after changing a word or adding a tool (needs the fonts, see below)
-    python3 home/src/build.py quick     the page alone (it stops when a character is new; needs the first font too)
-Layout: ../assets/home.css · the filling behind the lists: ../assets/filling.js · behaviour: ../assets/home.js · which files a
-tool takes, its address, 拍攝, 「新」: /shared/tools.js.
-The fonts themselves (35 MB) are not in the repository. ZT_FONTS (default: server/data/home-fonts) needs, all three under the
-SIL Open Font License 1.1 (texts in /fonts/home/licences):
-    MantouSans-Regular.ttf        github.com/mant0u0/MantouSans                 the title, and the words on the cakes
-    MaokenAssortedSans-TC.otf     github.com/Skr-ZERO/MaokenAssortedSans-TC     the tools' names
-    ChironGoRoundTC-600SB.otf     github.com/chiron-fonts/chiron-go-round-tc    everything small
+    python3 home/src/build.py quick     the page alone (it stops when a character is new; needs fonttools too)
+One page, two looks; which one a visitor sees is settled in page.html's first script:
+    box   a toolbox, every tool a real one           drawings: box.mjs    layout: ../assets/box.css
+    duck  three things on a table, the tools inside  drawings: duck.py    layout: ../assets/duck.css
+What both share: ../assets/home.css, ../assets/home.js. Which files a tool takes, its address, 拍攝, 「新」: /shared/tools.js.
+A new tool: its line in the table here, and a drawing under its id in box.mjs and in duck.py.
+The fonts themselves (39 MB) are not in the repository. ZT_FONTS (default: server/data/home-fonts) needs, under the SIL Open
+Font License 1.1 (its text in /fonts/home/licences):
+    ChironGoRoundTC-900H.otf, ChironGoRoundTC-600SB.otf     github.com/chiron-fonts/chiron-go-round-tc
 and Python's fonttools and brotli (or a copy of them in ZT_FONTS/pylib)."""
 import glob, hashlib, json, os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); HOME = os.path.dirname(HERE); ROOT = os.path.dirname(HOME)
-import cakes
-from cakes import f1, FONTS, PYLIB
+FONTS = os.path.join(os.environ.get('ZT_FONTS', ROOT + '/server/data/home-fonts'), ''); PYLIB = FONTS + 'pylib'
+import duck
 
-# A kind of file: id (as in tools.js), its word, the open cake, the closed cake, then one or two columns of tools:
+# A kind of file: id (as in tools.js), its word, then its tools:
 #   id in tools.js, name on the page, full name (read out), one fact. A name may stand twice for two things one tool does; then
-#   the fifth field says which: it goes into the address (/pdf#split).
-# In a fact: d-desk = not on phones, d-wide = not where it's narrow, v-all = not in 拍攝, h-key / h-touch = with a mouse / a finger.
+#   the fifth field says which: it goes into the address (/pdf#split) and is the drawing's id.
+# In a name or a fact: long = not where it's narrow, h-key / h-touch = with a mouse / a finger.
 KINDS = [
-    ('video', '影片', cakes.bean(), cakes.whole('video', '影片'), [
-        ('video', '壓縮', '影片壓縮', '影片傳不出去就壓小'),
-        ('convert', '轉檔', '影片轉檔', '影音 → MP4、MP3<i class="d-desk">、GIF</i>'),
+    ('video', '影片', [
+        ('video', '壓縮', '影片壓縮', '傳不出去就壓小'),
+        ('convert', '轉檔', '影片轉檔', '轉成 MP4、MP3、GIF'),
         ('cut', '剪輯', '影片剪輯', '剪幾段，接起來'),
-        ('download', '下載', '影音下載', '貼 YouTube、Spotify<i class="d-wide"> 連結</i>'),
+        ('download', '下載', '影音下載', '貼 YouTube、Spotify 連結'),
         ('maimai', 'maimai', 'maimai 剪輯', '整段錄影，一首一支')]),
-    ('photo', '照片', cakes.custard(), cakes.whole('photo', '照片'), [
+    ('photo', '照片', [
         ('image', '壓縮', '照片壓縮', '壓到你要的大小'),
-        ('format', '轉檔', '照片轉檔', 'HEIC<i class="d-wide">、WebP</i> → JPG<i class="d-desk v-all">、PNG</i>'),
+        ('format', '轉檔', '照片轉檔', 'HEIC 轉成 JPG'),
         ('crop', '裁頭貼', '裁頭貼', '裁成圓形或方形'),
-        ('avatar', '查 Gravatar', '查 Gravatar 頭貼', '用 Email 找頭貼')], [
+        ('avatar', '<i class="long">查 </i>Gravatar', '查 Gravatar 頭貼', '用 Email 找頭貼'),
         ('pick', '挑照片', '挑照片', '幾千張，用<i class="h-key">鍵盤</i><i class="h-touch">手指</i>挑'),
-        ('rename', '改檔名', '照片改檔名', 'IMG_4678 → 竺原-4678'),
+        ('rename', '改檔名', '照片改檔名', '整批一次改好'),
         ('exif', '看參數', '看參數', '光圈、快門、ISO')]),
-    ('pdf', 'PDF', cakes.taro(), cakes.whole('pdf', 'PDF'), [
-        ('pdf', '壓縮', 'PDF 壓縮', '變小，也能拿掉密碼'),
-        ('pdf', '拆分', 'PDF 拆分', '拆開、合併都行', 'split'),
-        ('watermark', '浮水印', 'PDF 浮水印', '蓋上「僅供租屋使用」')]),
+    ('pdf', 'PDF', [
+        ('pdf', '壓縮', 'PDF 壓縮', '也能拿掉密碼'),
+        ('pdf', '拆分<i class="long">・</i>合併', 'PDF 拆分、合併', '拆開，或接起來', 'split'),
+        ('watermark', '浮水印', 'PDF 浮水印', '寫上用途')]),
 ]
-# kerning by hand: how much closer (em) a character stands to the next one, on top of the -.05em every name has
-KERN = {'下載': -.07, '改檔': -.02, '檔名': -.05, '看參': -.05, '參數': -.01, '拆分': -.06, '水印': -.02, '浮水': -.05, '照片': -.05, '頭貼': -.02}
-# characters the scripts set in the names' font, and some a next tool may need
-SPARE = '輪子餡包圖直接拖進來先不用支'\
-    '新換一個檔案放開到哪字上就做件事要什麼收這種還不會處理次好沒有找張部份聲音合併旋錄字幕去背'
+# characters a next tool may need
+SPARE = '輪子包圖直接拖進來先不用支新換一個檔案放開到哪字上就做件事要什麼收這種還不會處理次好沒有找張部份聲音合併旋錄字幕去背'
 
-svg = lambda d, vb, cls, feet=(): f'<svg class="{cls}" viewBox="{" ".join(map(f1, vb))}"' + (f' data-feet="{" ".join(map(f1, feet))}"' if feet else '') + f' aria-hidden="true">{d}</svg>'
-alone = lambda s: re.sub(r'<svg class="\w+"', '<svg xmlns="http://www.w3.org/2000/svg"', s, count=1).replace(' aria-hidden="true"', '')
 ZT = json.loads(subprocess.run(['node', '-p', 'JSON.stringify(require(process.argv[1]).byId)', ROOT + '/shared/tools.js'], capture_output=True, check=True, text=True).stdout)
+BOX = json.loads(subprocess.run(['node', HERE + '/box.mjs'], capture_output=True, check=True, text=True).stdout)
+short = lambda d: re.sub(r'(\.\d*?[1-9])0+(?=\D)|\.0+(?=\D)', r'\1', d)   # (12.500 -> 12.5)
 
-def name(n):
-    out = ''
-    for w in re.findall(r'[A-Za-z]+|\s|.', n):
-        out += '<i class="sp"> </i>' if w == ' ' else f'<span class="{"az" if w[0] < "a" else "lo"}">{w}</span>' if re.match('[A-Za-z]', w) else w
-    for pair, em in KERN.items(): out = out.replace(pair, f'<i style="letter-spacing:{em - .05:.2f}em">{pair[0]}</i>{pair[1]}')
-    return out
+symbols = ''.join(f'<symbol id="o-{k}" viewBox="0 0 {duck.VB[k]} 200">{short(d)}</symbol>\n' for k, d in duck.BIG.items())
 def tool(i, n, full, fact, do=''):
-    said = re.sub('<[^>]+>', '', re.sub(r'<i class="h-touch">.*?</i>', '', fact)).replace(' → ', ' 改成 ' if i == 'rename' else ' 轉成 ')
-    fact = re.sub(r'(?<=[A-Za-z0-9])((?:<i class="[^"]+">)?)、(?=[A-Za-z])', r'\1<i class="c">、</i>', fact); at = f'#{do}' if do else ''
-    t = ZT[i]; cls = ' '.join(c for c, on in (('ph', t.get('photo')), ('desk', t.get('desk'))) if on)
-    return (f'        <li{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}><a class="tool" href="{t["path"]}{at}" data-local="{t["local"]}{at}" data-tool="{i}"'
-            + f' aria-label="{full}，{said}"><b><span class="n">{name(n)}</span></b><span class="fact">{fact}</span></a></li>\n')
-groups = ''
-for gid, noun, cut, shut, *lists in KINDS:
-    groups += (f'    <section class="kind k-{gid}" data-kind="{gid}" aria-labelledby="k-{gid}">\n      <h2 id="k-{gid}"><span class="vh">{noun}</span>\n{svg(*cut[:2], "cake cut", cut[2])}\n{svg(*shut[:2], "cake shut")}\n      </h2>\n      <div class="lists">'
-               + ''.join(f'<ul class="l{j}">\n' + ''.join(tool(*t) for t in l) + '      </ul>' for j, l in enumerate(lists)) + '</div>\n    </section>\n')
-mark = svg(*cakes.mark(), 'mark'); open(HOME + '/assets/logo.svg', 'w').write(alone(svg(*cakes.icon(), 'icon')))
-page = open(HERE + '/page.html').read().replace('{{GROUPS}}', groups).replace('{{MARK}}', mark).replace('{{SHELL}}', svg(*cakes.shell(), 'shell'))
+    global symbols
+    t = ZT[i]; k = do or i; at = f'#{do}' if do else ''; cls = ' '.join(c for c, on in (('ph', t.get('photo')), ('desk', t.get('desk'))) if on)
+    said = re.sub('<[^>]+>', '', re.sub(r'<i class="h-touch">.*?</i>', '', fact)); art, place = BOX[k]
+    symbols += f'<symbol id="t-{k}" viewBox="0 0 200 200">{short(duck.TOOL[k])}</symbol>\n'
+    return (f'        <li{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}><a class="tool" href="{t["path"]}{at}" data-local="{t["local"]}{at}" data-tool="{i}" data-pic="{k}" aria-label="{full}，{said}">'
+            + f'<span class="pic" aria-hidden="true"><svg class="place" viewBox="-8 4 116 222">{short(place)}</svg><svg class="art" viewBox="-8 4 116 222">{short(art)}</svg><svg class="pd" viewBox="0 0 200 200"><use href="#t-{k}"/></svg></span>'
+            + f'<b class="n">{n}</b><span class="fact">{fact}</span></a></li>\n')
+kinds = ''
+for gid, noun, tools in KINDS:
+    kinds += (f'      <section class="kind k-{gid}" data-kind="{gid}" style="--n:{len(tools)};--w:{duck.VB[gid]}" aria-labelledby="k-{gid}">\n'
+              f'        <h2 id="k-{gid}"><span class="face"><svg class="obj" aria-hidden="true"><use href="#o-{gid}"/></svg><span class="label">{noun}</span></span></h2>\n'
+              f'        <ul class="tools" id="l-{gid}">\n' + ''.join(tool(*t) for t in tools) + '        </ul>\n      </section>\n')
+LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M20 22V15a5 5 0 0 1 5-5h14a5 5 0 0 1 5 5v7" fill="none" stroke="#1d2a44" stroke-width="6"/>'
+        '<path d="M8 20H56A5 5 0 0 1 61 25V52A5 5 0 0 1 56 57H8A5 5 0 0 1 3 52V25A5 5 0 0 1 8 20Z" fill="#ffc928"/><path d="M3 34H61V40H3Z" fill="#e8a900"/><path d="M26 30H38V44H26Z" fill="#dd3826"/></svg>\n')
+open(HOME + '/assets/logo.svg', 'w').write(LOGO)
+page = open(HERE + '/page.html').read().replace('{{SYMBOLS}}\n', symbols).replace('{{KINDS}}', kinds)
 
 # ---- the characters each face sets ----
-body = re.sub(r'<(style|script|svg)\b.*?</\1>', '', page.split('<body>')[1], flags=re.S); js = re.sub(r'/\*[\s\S]*?\*/|//[^\n]*', '', open(HOME + '/assets/home.js').read())
-txt = lambda pat: ''.join(re.sub('<[^>]+>', '', m) for m in re.findall(pat, body, flags=re.S)); AZ = ''.join(map(chr, range(32, 127))); cjk = ''.join(c for c in js if ord(c) > 0x2000)
-sets = {'title': ('MantouSans-Regular.ttf', '拍攝小工具箱ㄉ'),
-        'name': ('MaokenAssortedSans-TC.otf', txt(r'<b>.*?</b>') + txt(r'<nav.*?</nav>') + txt(r'<strong.*?</strong>') + txt(r'<button.*?</button>') + txt(r'<p class="brand".*?</p>') + cjk + SPARE + AZ),
-        'text': ('ChironGoRoundTC-600SB.otf', re.sub('<[^>]+>', '', body) + cjk + ''.join(t['name'] for t in ZT.values()) + AZ + '，。、？「」（）・○→…')}
+flat = lambda s: re.sub('<[^>]+>', '', s)
+body = re.sub(r'<(style|script)\b.*?</\1>', '', page.split('<body>')[1], flags=re.S); words = re.sub(r'<svg\b.*?</svg>', '', body, flags=re.S)
+drawn = ''.join(flat(m) for m in re.findall(r'<text\b.*?</text>', body, flags=re.S)); js = re.sub(r'/\*[\s\S]*?\*/|//[^\n]*', '', open(HOME + '/assets/home.js').read())
+txt = lambda pat: ''.join(flat(m) for m in re.findall(pat, words, flags=re.S)); AZ = ''.join(map(chr, range(32, 127))); cjk = ''.join(c for c in js if ord(c) > 0x2000)
+sets = {'name': ('ChironGoRoundTC-900H.otf', txt(r'<h1.*?</h1>') + txt(r'<h2.*?</h2>') + txt(r'<b class="n">.*?</b>') + txt(r'<nav.*?</nav>') + txt(r'<button.*?</button>') + drawn + cjk + SPARE + AZ),
+        'text': ('ChironGoRoundTC-600SB.otf', flat(words) + drawn + cjk + ''.join(t['name'] for t in ZT.values()) + AZ + '，。、？「」（）・→…')}
 sys.path.insert(0, PYLIB); from fontTools.ttLib import TTFont
 if 'quick' in sys.argv:
     for k, (_, chars) in sets.items():
@@ -84,11 +83,11 @@ else:
     out = ROOT + '/fonts/home/'; css = open(HOME + '/assets/home.css').read()
     for k, (src, chars) in sets.items():
         chars = ''.join(sorted(set(chars) - set('\n\t'))); tmp = f'{out}{k}.woff2'
-        subprocess.run([sys.executable, '-m', 'fontTools.subset', FONTS + src, '--text=' + chars, '--flavor=woff2', '--no-hinting', '--desubroutinize', '--name-IDs=', '--layout-features=', '--no-recalc-timestamp', '--output-file=' + tmp], check=True, env={**os.environ, 'PYTHONPATH': PYLIB})
+        subprocess.run([sys.executable, '-m', 'fontTools.subset', FONTS + src, '--text=' + chars, '--flavor=woff2', '--no-hinting', '--desubroutinize', '--name-IDs=', '--layout-features=', '--no-recalc-timestamp', '--output-file=' + tmp], check=True, env={**os.environ, 'PYTHONPATH': PYLIB}, stderr=subprocess.DEVNULL)
         h = hashlib.sha256(open(tmp, 'rb').read()).hexdigest()[:8]; new = f'{k}.{h}.woff2'          # the address changes with the file: browsers keep it for good
         for f in glob.glob(f'{out}{k}.*.woff2'): os.remove(f)
         os.rename(tmp, out + new); css = re.sub(rf'/fonts/home/{k}[.\w]*\.woff2', '/fonts/home/' + new, css)
         cm = TTFont(FONTS + src, lazy=True).getBestCmap(); print(k, len(chars), 'characters', os.path.getsize(out + new) // 1024, 'KB', 'missing:', ''.join(c for c in chars if ord(c) not in cm) or 'none')
     open(HOME + '/assets/home.css', 'w').write(css)
-page = page.replace('{{PRELOAD}}', '\n'.join(f'<link rel="preload" href="/fonts/home/{os.path.basename(glob.glob(f"{ROOT}/fonts/home/{k}.*.woff2")[0])}" as="font" type="font/woff2" crossorigin>' for k in ('title', 'name')))
+page = page.replace('{{PRELOAD}}', '\n'.join(f'<link rel="preload" href="/fonts/home/{os.path.basename(glob.glob(f"{ROOT}/fonts/home/{k}.*.woff2")[0])}" as="font" type="font/woff2" crossorigin>' for k in sets))
 open(HOME + '/index.html', 'w').write(page); print('index.html', len(page.encode()) // 1024, 'KB')
