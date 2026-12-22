@@ -33,7 +33,8 @@
    demo.zip at the top of the site (not in git), unpacked once into server/data/pick-demo, each photo served on its
    own (with byte ranges, so the page reads just the start of each for its time and thumbnail):
      GET  /pick/demo/list.json → [{ name, size, mtime }]      GET /pick/demo/<name> → the photo
-   Env: PORT (default 8080), HOST (default 127.0.0.1), STATS_FILE (default server/data/stats.json). */
+   Env: PORT (default 8080), HOST (default 127.0.0.1), STATS_FILE (default server/data/stats.json; each day's
+   totals go next to it, stats-days.json). */
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -96,10 +97,12 @@ const LEGACY = [
 ];
 
 const FIELDS = { video: ['files', 'seconds', 'savedBytes'], pdf: ['files', 'pages', 'savedBytes'], avatar: ['files'], image: ['files', 'savedBytes'], crop: ['files'], watermark: ['files'], exif: ['files'], rename: ['files'], pick: ['files'], cut: ['files', 'seconds'], maimai: ['files', 'seconds'], convert: ['files', 'seconds'], format: ['files'], download: ['files'] };
-// Upper bounds for one report, so a single bad request can't inflate the counters much. A rename is one report for
-// a whole folder, a pick the whole batch saved.
-const LIMITS = { files: 50, seconds: 6 * 3600 * 50, pages: 5000, savedBytes: 200e9 };
-const TOOL_LIMITS = { rename: { files: 20000 }, pick: { files: 20000 } };
+// The most files one visitor's day can add: more than anyone gets through by hand (what's over it isn't counted), and
+// everyone's together at most EVERYONE times that. A rename or a pick is one report for the whole batch.
+const DAY_FILES = { video: 100, pdf: 200, avatar: 500, image: 1000, crop: 100, watermark: 200, exif: 5000, rename: 20000, pick: 20000, cut: 100, maimai: 100, convert: 100, format: 1000 };
+const EVERYONE = 5;
+// …and the most that one file can add to the other numbers
+const PER_FILE = { seconds: 6 * 3600, pages: 5000, savedBytes: 20e9 };
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -107,20 +110,61 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.heic': 'image/heic', '.heif': 'image/heif', '.wasm': 'application/wasm', '.gz': 'application/gzip', '.ico': 'image/x-icon',
 };
 
-// (one entry per FIELDS tool: a new tool needs no other line here)
 let stats = {};
 try { stats = JSON.parse(fs.readFileSync(STATS_FILE, 'utf8')); } catch {}
 for (const [k, fields] of Object.entries(FIELDS)) { stats[k] = stats[k] || {}; for (const f of fields) stats[k][f] = +stats[k][f] || 0; }
 
 let saveTimer = null;
 function save() {
-  clearTimeout(saveTimer);
+  if (saveTimer) return;
   saveTimer = setTimeout(() => {
-    fs.mkdirSync(path.dirname(STATS_FILE), { recursive: true });
-    const tmp = STATS_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(stats));
-    fs.renameSync(tmp, STATS_FILE);
+    saveTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(STATS_FILE), { recursive: true });
+      for (const [f, d] of [[STATS_FILE, stats], [DAYS_FILE, days]]) { fs.writeFileSync(`${f}.tmp`, JSON.stringify(d)); fs.renameSync(`${f}.tmp`, f); }
+    } catch (e) { console.warn(`stats: not saved (${e.message})`); }
   }, 500);
+}
+
+// ---------- which reports count ----------
+// Between 2026-10-31 and 11-13 something outside posted { files } to four of the counters about 6,750 times each. No
+// page of ours did: with the files a page also sends the seconds, the pages, the bytes saved, and those hadn't moved.
+// So a report counts only when it comes from one of this site's own pages, has every number its page sends, and stays
+// within DAY_FILES and PER_FILE. The visitor's address is only held in memory, until the day ends; what's written down
+// is what each day added (stats-days.json: { day: { tool: { files, … }, refused } }), so the next odd jump can be dated
+// and taken back.
+const DAYS_FILE = STATS_FILE.replace(/(\.json)?$/, '-days.json');
+let days = {};
+try { days = JSON.parse(fs.readFileSync(DAYS_FILE, 'utf8')); } catch {}
+let today = '', seen = new Map();   // `tool visitor` → files counted today
+function dayNow() {
+  const d = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+  if (d !== today) {
+    today = d; seen = new Map();
+    for (const old of Object.keys(days).sort().slice(0, -400)) delete days[old];
+  }
+  return (days[d] = days[d] || {});
+}
+setInterval(dayNow, 600e3).unref();   // (yesterday's addresses go even when nobody comes)
+function add(tool, numbers) {
+  const day = dayNow(), t = (day[tool] = day[tool] || {});
+  for (const [f, v] of Object.entries(numbers)) { stats[tool][f] += v; t[f] = (t[f] || 0) + v; }
+  save();
+}
+function ownPage(req) {
+  if (req.headers['sec-fetch-site']) return req.headers['sec-fetch-site'] === 'same-origin';
+  try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; }   // (Safari before 16.4)
+}
+function count(req, tool, d) {
+  const day = dayNow(), most = DAY_FILES[tool] || 0;
+  const num = (f) => (Number.isFinite(d[f]) && d[f] > 0 ? d[f] : 0);   // (a page's NaN arrives as null)
+  const id = `${tool} ${download.visitor(req).key}`, had = seen.get(id) || 0;
+  const good = d && typeof d === 'object' && ownPage(req) && FIELDS[tool].every((f) => Object.hasOwn(d, f));
+  const asked = good ? Math.floor(num('files')) : 0;
+  const files = Math.min(asked, most - had, most * EVERYONE - ((day[tool] || {}).files || 0));
+  if (files <= 0) { day.refused = (day.refused || 0) + 1; save(); return; }
+  seen.set(id, had + files);
+  add(tool, Object.fromEntries(FIELDS[tool].map((f) => [f, f === 'files' ? files : Math.floor(Math.min(num(f) * (files / asked), PER_FILE[f] * files))])));
 }
 
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };
@@ -141,12 +185,8 @@ function handleApi(req, res, url) {
       req.on('end', () => {
         let d;
         try { d = JSON.parse(body); } catch { return send(res, 400, { error: 'bad json' }); }
-        for (const f of FIELDS[tool] || []) {
-          const v = Math.floor(+d[f]);
-          if (Number.isFinite(v) && v > 0) stats[tool][f] += Math.min(v, (TOOL_LIMITS[tool] || LIMITS)[f] || LIMITS[f]);
-        }
-        save();
-        send(res, 200, stats[tool]);
+        try { count(req, tool, d); } catch (e) { console.warn(`stats: ${tool}: ${e.message}`); }
+        send(res, 200, stats[tool]);   // (the same answer whether it counted or not)
       });
       return true;
     }
@@ -176,16 +216,16 @@ function versioned(html, pageDir) {
 }
 
 // the home page's 拍攝 view (its photo groups), shared as a link: its own title, words and picture
-const PHOTO_DESC = `拍完照，剩下的交給這裡：${ZT.TOOLS.filter((t) => (ZT.GROUPS.find((g) => g.id === t.group) || {}).photo).map((t) => t.name).join('、')}。照片只在你的電腦裡處理，不會上傳。`;
+const PHOTO_DESC = `拍完照，剩下的交給這裡：${ZT.TOOLS.filter((t) => t.photo).map((t) => t.name).join('、')}。照片只在你的電腦裡處理，不會上傳。`;
 const photoSide = (html) => html
-  .replace('<html lang="zh-Hant-TW" data-world="all">', '<html lang="zh-Hant-TW" data-world="photo">')   // (right without JS too)
+  .replace(/(<html\b[^>]*\bdata-world=")all"/, '$1photo"')   // (right without JS too)
   .replace(/<title>[^<]*<\/title>/, '<title>ZhuyuanTools・拍攝</title>')
   .replace(/(<meta property="og:title" content=")[^"]*/, '$1ZhuyuanTools・拍攝')
   .replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*/g, `$1${PHOTO_DESC}`)
   .replace(/(<meta property="og:url" content=")[^"]*/, '$1https://tools.zhuyuan.tw/photo')
   .replace(/(<meta property="og:image" content=")[^"]*/, '$1https://tools.zhuyuan.tw/assets/og-photo.png');
 
-// At start-up: every tool in shared/tools.js has its route, its counter fields and its card on the home page (a
+// At start-up: every tool in shared/tools.js has its route, its counter fields and its icon on the home page (a
 // forgotten one is only a warning — the site still runs).
 function checkTools() {
   let home = '';
@@ -193,9 +233,16 @@ function checkTools() {
   for (const t of ZT.TOOLS) {
     if (!MOUNTS.some((m) => m.tool === t.id && m.route === t.path)) console.warn(`tools.js: ${t.id} has no route ${t.path} in MOUNTS`);
     if (!FIELDS[t.id]) console.warn(`tools.js: ${t.id} has no FIELDS entry`);
+    if (t.id !== 'download' && !DAY_FILES[t.id]) console.warn(`tools.js: ${t.id} has no DAY_FILES entry, so it never counts`);   // (影音下載 is counted here, not by its page)
     if (!ZT.GROUPS.some((g) => g.id === t.group)) console.warn(`tools.js: ${t.id} has an unknown group ${t.group}`);
-    if (!home.includes(`href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} has no card on the home page`);
+    if (!home.includes(`href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} has no icon on the home page`);
   }
+  for (const g of ZT.GROUPS) {   // how many places each group takes (in 拍攝; how many of them not on phones)
+    const mine = ZT.TOOLS.filter((t) => t.group === g.id), n = (f) => mine.filter(f).length;
+    const want = `data-group="${g.id}" style="--n:${mine.length};--photo:${n((t) => t.photo)};--desk:${n((t) => t.desk)}"`;
+    if (!home.includes(want)) console.warn(`home/index.html: the group should be ${want}`);
+  }
+  if (ZT.TOOLS.length > 14 && !/<html\b[^>]*\bdata-rows="3"/.test(home)) console.warn('home/index.html: more than 14 tools need <html data-rows="3">');
 }
 
 // ---------- 照片挑選's demo photos ----------
@@ -329,13 +376,14 @@ function serveFile(req, res, file, base, immutable, edit) {
     }
     res.writeHead(200, { ...head, 'Content-Length': st.size });
     if (req.method === 'HEAD') return res.end();
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   });
 }
 
 function route(req, res, url) {
   let p;
   try { p = decodeURIComponent(url); } catch { return send(res, 400, 'bad path', 'text/plain'); }
+  if (p.includes('\0')) return send(res, 400, 'bad path', 'text/plain');   // (fs throws on it)
   for (const [re, to] of LEGACY) if (re.test(p)) return redirect(res, to);
   // the home page's 拍攝 side has its own address
   if (p === '/photo') return serveFile(req, res, path.join(ROOT, 'home', 'index.html'), null, false, photoSide);
@@ -359,14 +407,21 @@ function route(req, res, url) {
   send(res, 404, 'not found', 'text/plain');
 }
 
-http.createServer((req, res) => {
+function answer(req, res) {
   const url = (req.url || '/').split('?')[0];
   if (flickr.handle(req, res, url, send)) return;
-  if (download.handle(req, res, url, { send, HEADERS, stats, save })) return;
+  if (download.handle(req, res, url, { send, HEADERS, done: () => add('download', { files: 1 }) })) return;
   if (maimai.handle(req, res, url, { send, HEADERS })) return;
   if (url.includes('/api/') && handleApi(req, res, url)) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'method not allowed', 'text/plain');
   route(req, res, url);
+}
+// one request that goes wrong is that request's 400, never the end of the server (and of everyone's downloads)
+http.createServer((req, res) => {
+  try { answer(req, res); } catch (e) {
+    console.warn(`a request failed: ${String(e.message).slice(0, 160)}`);
+    if (res.headersSent) res.destroy(); else send(res, 400, 'bad request', 'text/plain');
+  }
 }).listen(PORT, HOST, () => {
   console.log(`ZhuyuanTools on http://${HOST}:${PORT}/`);
   checkTools();

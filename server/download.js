@@ -19,7 +19,7 @@
    For maimai 剪輯 (its page, same rules):
      POST /download/api/find    ← { q }      → { list: [{ id, title, channel, dur }] }   (YouTube's video search)
      GET  /download/api/pipe/<probe>?want=video|audio&h=1080 → the looked-up video as it downloads, kept nowhere
-   A job's id is its key: whoever has it can see and fetch it. Only the count of files is kept (stats.download). */
+   A job's id is its key: whoever has it can see and fetch it. Only the count of files is kept (server.js: done). */
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -742,7 +742,7 @@ function sameSite(req) {
   if (origin) { try { if (new URL(origin).host !== req.headers.host) return false; } catch { return false; } }
   return true;
 }
-function handle(req, res, url, { send, HEADERS, stats, save }) {
+function handle(req, res, url, { send, HEADERS, done }) {
   if (!url.startsWith('/download/api/')) return false;
   const what = url.slice('/download/api/'.length);
   const who = visitor(req);
@@ -826,7 +826,7 @@ function handle(req, res, url, { send, HEADERS, stats, save }) {
       if (entry.infoFile) { try { infoFile = path.join(dir, 'info.json'); fs.copyFileSync(entry.infoFile, infoFile, fs.constants.COPYFILE_EXCL); if (ROOT_USER) fs.chownSync(infoFile, NOBODY, NOBODY); } catch { infoFile = null; } }
       const j = { id, owner: who.key, lan: who.lan, kind: p.kind, url: entry.url, referer: p.referer, infoFile, title: entry.title, tags: entry.tags || null,
         opts, est, capMax: cap.size, cap: cap.size, state: 'queued', created: Date.now(), dir,
-        onDone: () => { if (stats.download) { stats.download.files += 1; save(); } } };
+        onDone: done };
       jobs.set(id, j); queue.push(j); pump();
       return send(res, 200, { id });
     }

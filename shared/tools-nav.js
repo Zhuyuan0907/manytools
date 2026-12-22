@@ -1,5 +1,5 @@
 /* "其他工具" under each tool's headline (step 1, screens wider than a phone): the other tools one click away, the
-   ones in the same group on the home page (影片, PDF, 頭貼, 圖片, 攝影) first and outlined, so nobody goes back to the
+   ones in the same group on the home page (影片, PDF, 攝影, 圖片) first and outlined, so nobody goes back to the
    home page to find them. The tools come from tools.js (window.ZT). Its lines are balanced (no tool left alone on the
    last one). Works off the markup alone — .hero-text — and the page's own palette variables; data-tool names the page
    itself.

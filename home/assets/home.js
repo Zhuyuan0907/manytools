@@ -1,13 +1,11 @@
-/* ZhuyuanTools home: every tool in groups by the file a visitor has, behind one switch — 全部 (/) and 拍攝 (/photo,
-   the photo groups); three bands sweep across from the bottom left to the top right as it changes —, the cards fitted
-   to the screen, the live numbers, and dropping files: anywhere on the page they go to the right tool (photos and
-   videos ask which one), on a tool they go straight to it; while they're held over the page, the tools that can't
-   open them fade.
-   Every tool's facts come from /shared/tools.js (window.ZT); the cards themselves are in the page.
+/* ZhuyuanTools home: every tool as an icon with its name, in groups by the file a visitor has, behind one switch — 全部
+   (/) and 拍攝 (/photo, the photo tools); three bands sweep across from the bottom left to the top right as it changes —
+   and dropping files: anywhere on the page they go to the right tool (photos and videos ask which one), on a tool they
+   go straight to it; while they're held over the page, the tools that can't open them fade.
+   Every tool's facts come from /shared/tools.js (window.ZT); the icons themselves are in the page, the layout is all CSS.
    Files never leave this browser: they're handed to the tool page through ManyHandoff (/shared/handoff.js) — as
    file handles where the browser has them (Chrome, Edge: nothing is copied, a folder stays a folder), else as files.
-   The numbers are totals from the server (see server/server.js). Opened as a local file, links point at the sibling
-   folders and there's no /photo address. */
+   Opened as a local file, links point at the sibling folders and there's no /photo address. */
 (() => {
   'use strict';
   const $ = (s, r = document) => r.querySelector(s);
@@ -33,103 +31,19 @@
   // ---------- a phone: no desk tools (html[data-phone], set before the first paint; a turned or resized screen too) ----------
   const PHONE = matchMedia(ZT.PHONE);
   const phone = () => root.hasAttribute('data-phone');
-  PHONE.addEventListener('change', () => { root.toggleAttribute('data-phone', PHONE.matches); fit(); });
+  PHONE.addEventListener('change', () => root.toggleAttribute('data-phone', PHONE.matches));
 
-  // ---------- big screens: the same page, larger ----------
-  // Laid out for about 1420 × 770 (ultra-wide: 1900 × 640); a bigger screen at 100 % gets it scaled up (CSS zoom), as
-  // far as its height allows. Not across two screens: the hinge's position (env()) isn't zoomed.
-  // Ctrl/⌘ + and − change the device pixel ratio and the window's size in CSS px together: that's the visitor zooming,
-  // and z is fitted to the size before it (k), so their zoom isn't undone.
+  // ---------- the visitor's own zoom ----------
+  // The page is sized by the window (home.css: --u), so Ctrl/⌘ + would only undo itself: --k carries it. It's the visitor
+  // zooming when the pixel ratio changes and the window still has as many real pixels; a window moved to another screen
+  // hasn't. Never under 1: a page opened zoomed in and set back to 100 % is just its normal size.
   let dpr = devicePixelRatio, cssW = innerWidth, k = 1;
-  function fitZoom() {
-    const W = innerWidth * k, H = innerHeight * k;
-    const ultra = matchMedia('(min-aspect-ratio: 21/10) and (min-width: 1900px)').matches;
-    const z = matchMedia('(horizontal-viewport-segments: 2)').matches ? 1
-      : ultra ? Math.max(1, Math.min(W / 1900, H / 640, 2.6)) : Math.max(1, Math.min(W / 1420, H / 770, 2.6));
-    root.style.setProperty('--z', z.toFixed(3));
-  }
-  fitZoom();
-
-  // ---------- the cards, fitted to the screen ----------
-  // A computer or a tablet: the page is one screen tall (CSS) and the shelf gets what's left under the top. Tried in
-  // turn, the first that fits wins: picture cards, their pictures sharing out the spare height (one height for all, so
-  // the seams line up; the wordmark too if the pictures stay ≥ 100 px); icon cards; icon cards under the compact top;
-  // past that the shelf scrolls inside itself. Every run starts from the same state, so it depends only on the screen
-  // and the fonts. Phones (a list) and phones on their side (icon tiles, the page scrolls) don't need it.
-  const shelf = $('#shelf'), inner = $('.shelf-in');
-  const LIST = matchMedia('(max-width: 640px), (horizontal-viewport-segments: 2)');
-  const TILES = matchMedia('(orientation: landscape) and (max-height: 500px) and (max-width: 1000px)');
-  const FIXED = matchMedia('(min-width: 641px) and (min-height: 501px), (min-width: 1001px)');
-  const ART_MIN = 56, ART_MAX = 150, WORD_ART = 100, WORD_CARD = 160;
-  const STEPS = [['art', ''], ['icon', ''], ['icon', 'compact']];
-  const shown = (el) => el.offsetParent !== null;
-  // a group wider than a whole row: its cards in balanced rows (4 in a 3-wide row → 2 × 2), never narrower than --cw
-  function wrapGroups() {
-    const W = inner.clientWidth;
-    for (const g of $$('.group', inner)) {
-      const n = +g.style.getPropertyValue('--n') || 1, cw = parseFloat(getComputedStyle(g).getPropertyValue('--cw')) || 146;
-      const max = Math.max(1, Math.floor((W + 14) / (cw + 14)));
-      if (n > max) g.style.setProperty('--cols', Math.ceil(n / Math.ceil(n / max))); else g.style.removeProperty('--cols');
-    }
-  }
-  function fit() {
-    // --n: how many cards a group shows on this device (a group with none left goes)
-    for (const g of $$('.group', inner)) {
-      const n = $$('.tool', g).filter((t) => !(phone() && t.classList.contains('desk-tool'))).length;
-      g.hidden = !n;
-      g.style.setProperty('--n', n || 1);
-      g.style.removeProperty('--cols');
-    }
-    shelf.classList.remove('scrolls');
-    root.classList.remove('words', 'loose');
-    delete root.dataset.lead;
-    shelf.style.removeProperty('--art');
-    if (LIST.matches) { delete shelf.dataset.density; return; }
-    if (TILES.matches || !FIXED.matches) { shelf.dataset.density = TILES.matches ? 'icon' : 'art'; wrapGroups(); return; }
-    const room = () => shelf.getBoundingClientRect().height, need = () => inner.getBoundingClientRect().height;
-    for (const [density, lead] of STEPS) {
-      shelf.dataset.density = density;
-      if (lead) root.dataset.lead = lead; else delete root.dataset.lead;
-      wrapGroups();
-      if (density === 'icon') {
-        if (need() > room() + 1) continue;
-        root.classList.toggle('loose', room() - need() > 48 * (room() / shelf.offsetHeight || 1));   // room to spare: everything in the middle
-        return;
-      }
-      shelf.style.setProperty('--art', `${ART_MIN}px`);
-      const arts = $$('.tool .art', inner).filter(shown);
-      if (!arts.length) return;
-      const z = arts[0].getBoundingClientRect().height / ART_MIN;   // screen px per CSS px, at any zoom
-      const narrowest = Math.min(...arts.map((a) => a.getBoundingClientRect().width)) / z;
-      const groups = $$('.group', inner).filter(shown);
-      const bands = new Set(groups.map((g) => Math.round(g.getBoundingClientRect().top))).size;
-      const spare = (room() - need()) / z;
-      if (spare < 0) continue;
-      let h = ART_MIN + spare / bands;
-      if (narrowest >= WORD_CARD) {   // the wordmark (every card wide enough for it), if it still leaves the pictures ≥ 100 px
-        root.classList.add('words');
-        const h2 = ART_MIN + (room() - need()) / z / bands;
-        if (h2 >= WORD_ART) h = h2; else root.classList.remove('words');
-      }
-      shelf.style.setProperty('--art', `${Math.floor(Math.min(ART_MAX, h))}px`);
-      root.classList.toggle('loose', h > ART_MAX + 24);   // room to spare even so: everything in the middle
-      return;
-    }
-    shelf.classList.add('scrolls');   // still too tall: the shelf scrolls, never the page
-  }
-  let fitting = 0;
-  const refit = () => { cancelAnimationFrame(fitting); fitting = requestAnimationFrame(fit); };
-  fit();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
-  for (const q of [LIST, TILES, FIXED]) q.addEventListener('change', refit);
   addEventListener('resize', () => {
-    if (devicePixelRatio !== dpr && innerWidth !== cssW) k *= devicePixelRatio / dpr;
+    if (devicePixelRatio !== dpr && Math.abs((innerWidth * devicePixelRatio) / (cssW * dpr) - 1) < .03) root.style.setProperty('--k', Math.max(1, k *= devicePixelRatio / dpr).toFixed(3));
     dpr = devicePixelRatio; cssW = innerWidth;
-    fitZoom();
-    refit();
   });
 
-  // ---------- 「新」: a tool's first three weeks, on its icon ----------
+  // ---------- 「新」: a tool's first three weeks, after its name ----------
   {
     const now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     for (const t of ZT.TOOLS) {
@@ -137,16 +51,18 @@
       const [y, m, d] = t.added.split('-').map(Number);
       if ((today - Date.UTC(y, m - 1, d)) / 864e5 >= ZT.NEW_DAYS) continue;
       for (const card of $$(`a.tool[data-tool="${t.id}"]`)) {
-        $('.ico', card).append(Object.assign(document.createElement('span'), { className: 'new', textContent: '新' }));
-        $('.tool-name', card).append(Object.assign(document.createElement('span'), { className: 'vh', textContent: '（新工具）' }));
-        $('.new', card).setAttribute('aria-hidden', 'true');
+        const mark = Object.assign(document.createElement('span'), { className: 'new' });
+        mark.append(Object.assign(document.createElement('i'), { textContent: '新' }), Object.assign(document.createElement('span'), { className: 'vh', textContent: '（新工具）' }));
+        mark.firstChild.setAttribute('aria-hidden', 'true');
+        const name = $('.tool-name', card);
+        (name.lastElementChild || name).append(mark);   // (on a phone the name's second line is a <span>)
       }
     }
   }
 
   // ---------- the two views ----------
   const SIDES = { all: { path: '/', title: 'ZhuyuanTools・小小ㄉ工具箱' }, photo: { path: '/photo', title: 'ZhuyuanTools・拍攝' } };
-  let side = root.dataset.world === 'photo' ? 'photo' : 'all', gotStats = false;
+  let side = root.dataset.world === 'photo' ? 'photo' : 'all';
   function tabs(to) {
     for (const b of $$('.switch [role="tab"]')) {
       const on = b.dataset.world === to;
@@ -158,8 +74,7 @@
     tabs(side);
     document.title = SIDES[side].title;
     $('#tools').setAttribute('aria-labelledby', side === 'photo' ? 'tabPhoto' : 'tabAll');
-    $('#drop').setAttribute('aria-label', side === 'photo' ? '選擇照片，再選要做什麼' : '選擇影片、PDF 或照片，會帶你到對的工具');
-    showNums();
+    $('#drop').title = side === 'photo' ? '選照片，再選要做什麼' : '選影片、PDF 或照片，會帶你到對的工具';
   }
   paint();
 
@@ -176,7 +91,6 @@
       root.dataset.world = to;
       delete $('#switch').dataset.to;
       paint();
-      fit();
       if (scrollY) scrollTo(0, 0);   // the other view opens at its top (hidden under the band)
       const sec = $('#tools');
       sec.classList.remove('enter', 'fade');
@@ -237,43 +151,6 @@
     try { await out.finished; } catch {}
     sweepBox.hidden = true;
     for (const r of [...runs, out]) r.cancel();
-  }
-
-  // ---------- live numbers (in the footer) ----------
-  // (拍攝 shows only 張照片: the line stays hidden when the view has nothing to show)
-  function showNums() {
-    const nums = $('.nums');
-    if (gotStats) nums.hidden = !$$('.n-c:not([hidden])', nums).some((n) => side === 'all' || n.classList.contains('n-photo'));
-  }
-  function countUp(node, to) {
-    // (its final width kept from the start: the footer — and the cards fitted above it — don't move as it counts)
-    node.textContent = num(to);
-    node.style.minWidth = `${node.offsetWidth}px`;
-    if (calm() || to < 2) return;
-    const t0 = performance.now(), dur = 900;
-    const step = (t) => {
-      const e = 1 - (1 - Math.min(1, (t - t0) / dur)) ** 3;
-      node.textContent = num(Math.round(to * e));
-      if (t - t0 < dur) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-  if (onServer) {
-    fetch('/api/stats', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((st) => {
-        // each number: the tools that count towards it (ZT.TOOLS[].count) added up; a count of 0 isn't shown
-        // (「0 部影片」 says nothing), a line with nothing left stays hidden
-        const sum = {};
-        for (const t of ZT.TOOLS) if (t.count) sum[t.count] = (sum[t.count] || 0) + (((st && st[t.id]) || {}).files || 0);
-        const nodes = $$('[data-stat]');
-        for (const node of nodes) node.closest('.n-c').hidden = !sum[node.dataset.stat];
-        gotStats = true;
-        showNums();   // (shown first: each number's final width is kept from the start of its count)
-        for (const node of nodes) if (sum[node.dataset.stat]) countUp(node, sum[node.dataset.stat]);
-        refit();   // (the footer may have taken a second line)
-      })
-      .catch(() => {});
   }
 
   // ---------- files in ----------
@@ -352,12 +229,15 @@
     } else {
       entries = useful.map((f) => ({ name: f.file.name }));   // too much to copy: the tool asks for them again
     }
-    try { if (window.ManyHandoff && window.indexedDB) await ManyHandoff.send(id, entries); } catch {}
+    if (window.ManyHandoff && window.indexedDB) {
+      // (Safari's private windows can't store files: only the names go, and the tool asks for them again)
+      try { await ManyHandoff.send(id, entries); } catch { try { await ManyHandoff.send(id, entries.map((x) => ({ name: x.name }))); } catch {} }
+    }
     say(`帶你到「${tool(id).name}」…`, 8000);
     location.href = onServer ? tool(id).path : tool(id).local;
   }
 
-  // where a set of files goes, from the drop bar (or anywhere on the page) or a tool
+  // where a set of files goes: dropped anywhere on the page (or picked), or on a tool
   async function route(set, target) {
     if (!set.files.length) { say('沒有找到檔案'); return; }
     const k = set.kinds;
@@ -441,10 +321,10 @@
 
   // ---------- dropping ----------
   // While files are held over the page, the tools that can't open them fade (from the types the browser tells before
-  // the drop; when it doesn't tell — Safari, a RAW, a folder — nothing fades and the drop decides). Over a tool: it
-  // lights up and says what letting go does; anywhere else: the drop bar.
+  // the drop; when it doesn't tell — Safari, a RAW, a folder — nothing fades and the drop decides), and the line under the
+  // title says so (html[data-drag]). Over a tool: it lights up and says what letting go does.
   let dragDepth = 0, lit = null;
-  const zone = $('#drop');
+  const button = $('#drop'), shelf = $('#shelf');
   function dragKinds(dt) {
     const kinds = new Set();
     for (const it of dt.items || []) {
@@ -459,7 +339,7 @@
   }
   function fade(kinds) {
     shelf.classList.toggle('dragging', !!kinds);
-    for (const card of $$('a.tool', inner)) card.classList.toggle('cant', !!kinds && !tool(card.dataset.tool).takes.some((x) => kinds.has(x)));
+    for (const card of $$('a.tool', shelf)) card.classList.toggle('cant', !!kinds && !tool(card.dataset.tool).takes.some((x) => kinds.has(x)));
   }
   function light(el) {
     if (lit === el) return;
@@ -471,20 +351,16 @@
     dragDepth = 0;
     light(null);
     fade(null);
-    zone.classList.remove('over', 'pdf', 'video', 'image');
+    delete root.dataset.drag;
   }
   addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
-    if (dragDepth++ === 0) fade(dragKinds(e.dataTransfer));
+    if (dragDepth++ === 0) { root.dataset.drag = ''; fade(dragKinds(e.dataTransfer)); }
   });
   addEventListener('dragleave', () => { if (--dragDepth <= 0) clearDrag(); });
   addEventListener('dragover', (e) => {
     e.preventDefault();
-    const card = e.target.closest && e.target.closest('a[data-tool]');
-    light(card);
-    zone.classList.toggle('over', !card);
-    const kinds = dragKinds(e.dataTransfer || {}), one = kinds && kinds.size === 1 ? [...kinds][0] : '';
-    for (const c of ['pdf', 'video', 'image']) zone.classList.toggle(c, !card && one === c);
+    light(e.target.closest && e.target.closest('a[data-tool]'));
   });
   addEventListener('drop', async (e) => {
     e.preventDefault();
@@ -493,9 +369,13 @@
     clearDrag();
     if (!e.dataTransfer || moving) return;
     const grabbed = grab(e.dataTransfer);
-    const z = card || zone;
+    const z = card || button;
     z.classList.add('busy');
-    try { route(await open(grabbed), target); } finally { z.classList.remove('busy'); }
+    // (a folder of thousands takes a few seconds to read)
+    let reading = false, set;
+    const slow = setTimeout(() => { reading = true; say('讀取檔案中…', 120000); }, 300);
+    try { set = await open(grabbed); } finally { clearTimeout(slow); if (reading) $('#toast').hidden = true; z.classList.remove('busy'); }
+    route(set, target);
   });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && dragDepth) clearDrag(); });
 
@@ -526,14 +406,13 @@
       : ['video/*', ...exts('video'), 'application/pdf', ...exts('pdf'), 'image/*', ...PHOTO_EXTS, ...exts('zip'), 'application/zip'].join(',');
     pick.click();
   }
-  zone.addEventListener('click', choose);
-  zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
+  button.addEventListener('click', choose);
   pick.addEventListener('change', () => { const fs = [...pick.files]; pick.value = ''; if (fs.length) route(fromPicker(fs), null); });
 
   // Back brings this page back as it was left
   addEventListener('pageshow', (e) => {
     for (const z of $$('.busy')) z.classList.remove('busy');
     $('#toast').hidden = true;
-    if (e.persisted) { clearDrag(); refit(); }
+    if (e.persisted) clearDrag();
   });
 })();
