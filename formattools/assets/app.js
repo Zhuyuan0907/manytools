@@ -109,8 +109,8 @@
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => { e.preventDefault(); if (S.step === 1 && e.dataTransfer) add(e.dataTransfer.files); });
 
-  const isImage = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|tiff?)$/i.test(f.name);
-  const isHeic = (f) => /\.(heic|heif)$/i.test(f.name) || /hei[cf]/i.test(f.type);
+  const isImage = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?)$/i.test(f.name);
+  const isHeic = (f) => /\.(heic|heif|hif)$/i.test(f.name) || /hei[cf]/i.test(f.type);
   const typeName = (f) => TYPE_NAME[f.type] || (isHeic(f) ? 'HEIC' : (f.name.split('.').pop() || '').toUpperCase());
   function add(list) {
     const files = [...list].filter(isImage);

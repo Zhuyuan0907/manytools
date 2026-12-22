@@ -706,7 +706,7 @@
     });
   }
 
-  // ---------- the public counter on the home page ----------
+  // ---------- the public counter ----------
   // Only numbers leave the browser (one file, its length in seconds, bytes saved), never any file content or name.
   function reportRun(seconds, savedBytes) {
     if (!onServer) return Promise.resolve();

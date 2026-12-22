@@ -232,8 +232,13 @@
     return false;
   }
 
+  // the home page's 「拆分」 (/pdf#split) was clicked: step 2 opens as the split editor, once
+  let wantSplit = location.hash === '#split';
+  if (wantSplit) { $('#h1t').replaceChildren('PDF ', Object.assign(document.createElement('em'), { textContent: '拆開、合併都行' })); try { history.replaceState(history.state, '', location.pathname + location.search); } catch {} }
+
   function go(step) {
     if (!canReach(step)) return;
+    if (step === 2 && wantSplit) { wantSplit = false; if (state.sources.length === 1) { state.splitMode = 'split'; state.modeChosen = true; } }
     state.step = step;
     for (let i = 1; i <= 4; i++) $('#step' + i).hidden = i !== step;
     if (step === 2) renderStep2();
@@ -246,7 +251,7 @@
     h.focus({ preventScroll: true });
   }
 
-  const STEP_NAMES = ['上傳檔案', '整份或拆分', '壓縮設定', '處理與下載'];
+  const STEP_NAMES = ['選擇檔案', '整份或拆分', '壓縮設定', '處理與下載'];
   const isPhone = () => window.matchMedia('(max-width: 640px)').matches;
   function renderStepper() {
     $('#mStep').replaceChildren(`步驟 ${state.step}／4・`, el('b', { text: STEP_NAMES[state.step - 1] }));

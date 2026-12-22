@@ -3,9 +3,9 @@
    Tool page:  <script src="/shared/handoff.js" data-tool="video" data-input="#fileInput"></script> (after the
                tool's own scripts) picks them up on load, clears the record and feeds the tool's file input.
    An entry is { name, file } (the File itself; fine for normal sizes; path: where it was in a dropped folder),
-   { name, handle } (a file handle from Chrome/Edge, so a multi-GB video isn't copied) or { name, dir } (a folder
-   handle, for the photo picking and renaming tools, which read it with ManyHandoff.takeAll). Records older than
-   ten minutes are ignored. */
+   { name, handle } (a file handle from Chrome/Edge, so a multi-GB video isn't copied), { name, dir } (a folder
+   handle, for the photo picking and renaming tools, which read it with ManyHandoff.takeAll) or { name, type, buf }
+   (a small file's bytes, where the browser can't store files). Records older than ten minutes are ignored. */
 (() => {
   'use strict';
   const DB = 'manytools-handoff', STORE = 'pending', KEY = 'next', MAX_AGE = 10 * 60 * 1000;
@@ -18,12 +18,15 @@
       r.onerror = () => reject(r.error);
     });
   }
-  async function run(mode, fn) {
+  // keep: the connection stays open as long as the page. In Firefox a stored File can only be read while the connection it
+  // came through is there; closed, every file handed over looked damaged.
+  const open = [];
+  async function run(mode, fn, keep) {
     const db = await openDb();
     return new Promise((resolve, reject) => {
       const t = db.transaction(STORE, mode);
       const req = fn(t.objectStore(STORE));
-      t.oncomplete = () => { db.close(); resolve(req && req.result); };
+      t.oncomplete = () => { if (keep) open.push(db); else db.close(); resolve(req && req.result); };
       t.onerror = t.onabort = () => { db.close(); reject(t.error); };
     });
   }
@@ -35,11 +38,11 @@
   // the entries as they were sent (or null), and the record is gone
   async function takeAll(tool) {
     let rec;
-    try { rec = await run('readonly', (st) => st.get(KEY)); } catch { return null; }
+    try { rec = await run('readonly', (st) => st.get(KEY), true); } catch { return null; }
     if (!rec) return null;
-    await run('readwrite', (st) => st.delete(KEY)).catch(() => {});
+    await run('readwrite', (st) => st.delete(KEY), true).catch(() => {});
     if (rec.tool !== tool || Date.now() - rec.at > MAX_AGE) return null;
-    return rec.entries || [];
+    return (rec.entries || []).map((e) => (e.buf ? { name: e.name, path: e.path, file: new File([e.buf], e.name, { type: e.type }) } : e));
   }
   async function take(tool) {
     const entries = await takeAll(tool);

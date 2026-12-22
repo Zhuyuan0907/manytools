@@ -212,7 +212,10 @@
     try {
       const raw = it.raw || /\.(tiff?|dng)$/i.test(it.file.name);
       const r = await ZMeta.read(it.file, { whole: open && raw && it.file.size <= 400e6, head: raw ? 2 << 20 : 262144, preview: raw });
-      if (!r) return { ok: false, error: 'format' };
+      if (!r) {   // (a PNG, a WebP: a screenshot or an app's picture, which meta.js doesn't read and which has no camera in it)
+        const type = (/\.(png|webp|gif|bmp)$/i.exec(it.file.name) || [])[1];
+        return type ? { ok: true, tags: { 'File:FileType': { desc: 'File Type', val: type.toUpperCase() } }, js: true } : { ok: false, error: 'format' };
+      }
       // a RAW file's Lightroom settings are in its .xmp: those win
       if (it.side) { const x = await ZMeta.read(it.side); if (x) for (const [k, v] of Object.entries(x.tags)) if (/^XMP-/.test(k)) r.tags[k] = v; }
       return { ok: true, tags: r.tags, preview: r.preview || null, thumb: r.thumb, js: true };
@@ -234,7 +237,7 @@
       it.pv = r.preview;
       it.sheet = null;
       count(it);
-    } else it.error = r.error;
+    } else { it.error = r.error; it.idx = new Map(); }   // (the picture may still show)
     await prepareImage(it);
     renderThumbs();
     if (it === cur()) { renderInfo(); drawStage(); }

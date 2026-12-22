@@ -2806,8 +2806,10 @@
       ManyHandoff.takeAll('cut').then(async (entries) => {
         if (!entries || !entries.length) return;
         const files = [];
-        for (const en of entries) { try { if (en.file) files.push(en.file); else if (en.handle) files.push(await en.handle.getFile()); } catch {} }
+        let missed = 0;
+        for (const en of entries) { try { if (en.file) files.push(en.file); else if (en.handle) files.push(await en.handle.getFile()); else missed++; } catch { missed++; } }
         if (files.length) importFiles(files);
+        if (missed) toast(`有 ${missed} 個沒辦法從首頁帶過來，請在這裡再選一次`, 6000);
       }).catch(() => {});
     }
   }

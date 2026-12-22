@@ -106,8 +106,8 @@
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => { e.preventDefault(); if (S.step === 1 && e.dataTransfer) add(e.dataTransfer.files); });
 
-  const isImage = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i.test(f.name);
-  const isHeic = (f) => /\.(heic|heif)$/i.test(f.name) || /hei[cf]/i.test(f.type);
+  const isImage = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif)$/i.test(f.name);
+  const isHeic = (f) => /\.(heic|heif|hif)$/i.test(f.name) || /hei[cf]/i.test(f.type);
   const typeName = (f) => TYPE_NAME[f.type] || (isHeic(f) ? 'HEIC' : (f.name.split('.').pop() || '').toUpperCase());
   function add(list) {
     const files = [...list].filter(isImage);
@@ -130,7 +130,7 @@
     if (!readable().length && S.step !== 1) goto(1); else render();
   }
   const unreadableText = (it) => (isHeic(it.file)
-    ? '這個瀏覽器看不懂 HEIC。iPhone 可到「設定 > 相機 > 格式」選「最相容」，或改用 Safari'
+    ? '這個瀏覽器看不懂 HEIC，先用「圖片轉檔」轉成 JPG'
     : '看不懂這張圖片，可能檔案壞了或格式不支援');
   function renderStep1() {
     $('#step1').classList.toggle('has-files', items.length > 0);

@@ -1,301 +1,284 @@
-/* ZhuyuanTools home — like a phone's home screen: every tool an icon and its name, nothing else at rest, in groups by the
-   file a visitor has (影片 · PDF · 圖片 · 攝影) on one strict grid, so every icon lines up with the ones above and below.
-   One switch: 全部 (/) and 拍攝 (/photo, .ph), html[data-world], set before the first paint (index.html); three bands
-   sweep across as it changes (home.js). What a tool does shows under its name when it's pointed at (拍攝: always).
-   Everything is sized by one unit, --u: 1 px at 1440 × 789, growing and shrinking with the window, so a computer or a
-   tablet never scrolls; type has its own floor (names 1rem, the rest .875rem: a visitor's larger text setting counts). A group takes as many places as it has
-   tools (--n; --photo of them in 拍攝; --desk of them not on phones — the server checks these at start-up). */
+/* ZhuyuanTools home. Everything is sized in --u, one design pixel that grows with the window; each arrangement (a computer, a
+   tablet lying down, a tablet held upright, a phone, a phone lying down) sets --u and its own measures at the top of its
+   block. No page scroll on computers and tablets, also with six tools in a column (--n); a fourth kind of file has its sizes for
+   tablets below, a computer and a phone lying down would still need theirs. So would a sixth 拍攝 tool: its five are as large as they fit.
+   The cakes are drawings in the page (made by src/cakes.py), the filling is drawn by filling.js around the rows it finds.
+   html: .js · .poured (the filling is drawn; until then plain colour stands behind the names) · [data-view=all|photo] · [data-phone] · [data-state=hold|ask|sorry] and [data-hold=video|photo|pdf|any] (home.js) */
+@font-face { font-family: 'ZY Title'; src: url(/fonts/home/title.e69f84f4.woff2) format('woff2'); font-display: block; }
+@font-face { font-family: 'ZY Name'; src: url(/fonts/home/name.79f1d2d6.woff2) format('woff2'); font-display: block; ascent-override: 84%; descent-override: 12%; line-gap-override: 0%; }
+@font-face { font-family: 'ZY Num'; src: url(/fonts/home/text.8c054c74.woff2) format('woff2'); font-display: swap; unicode-range: U+30-39, U+2C; }
+@font-face { font-family: 'ZY Text'; src: url(/fonts/home/text.8c054c74.woff2) format('woff2'); font-display: swap; ascent-override: 92%; descent-override: 24%; line-gap-override: 0%; }
 :root {
-  --rows-h: 770;   /* the height two rows of icons need, in units */
-  --vh: 100vh; --k: 1;   /* (--k: the visitor's own zoom, from home.js) */
-  --fits: max(.72px, (100vw - 80px) / 1080);   /* (zoomed in: no larger than seven icons and their names fit) */
-  --u: min(clamp(.72px, min(100vw / 1440, var(--vh) / var(--rows-h)), 2.4px) * var(--k), var(--fits));
-  --cols: 7;
-  --wide: min(1152 * var(--u), 100vw - 80px);   /* from the first icon's left edge to the last one's right */
-  --grid: var(--wide);
-  --icon: calc(100 * var(--u));
-  --pitch: calc((var(--grid) - var(--icon)) / (var(--cols) - 1));   /* icon to icon */
-  --row: calc(46 * var(--u)); --under: calc(13 * var(--u));   /* the air between two rows, and under a group's name */
-  --name: max(1rem, 18 * var(--u));
-  --cap: max(1rem, 18 * var(--u));
-  --small: max(.875rem, 14.5 * var(--u));
-  --ink: #1b1f27; --ink-2: #525b6a; --muted: #637084; --line: #e2e8ef; --line-strong: #cdd6e0;
-  --blue: #2468e0; --blue-soft: #e6effd; --orange: #c95205; --orange-soft: #fdeee3; --pink: #d6337f; --pink-soft: #fce9f2;
-  --gold: #8f6408; --gold-soft: #fbf1d9; --lime: #4f790b; --lime-soft: #eef5dc; --orchid: #9a3dbf; --orchid-soft: #f5eafa;
-  --indigo: #4553d4; --indigo-soft: #eaecfb; --amber: #a95804; --amber-soft: #fdf0de; --sky: #0a72ae; --sky-soft: #e3f2fb;
-  --rose: #d92d50; --rose-soft: #fde8ec;
-  --font: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC Web", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color-scheme: light;
+  color-scheme: only light;          /* a browser that darkens pages by itself would make the names unreadable */
+  --head: 'ZY Name', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  --k: 1; --vh: 1vh; --high: calc(var(--vh) * 100 * var(--k));          /* the window's height, more of it when the visitor zooms in (home.js): then the page scrolls down */
+  --u: min(100vw / 1440, var(--high) / 789);          /* one design pixel: everything grows with the window */
+  --ground: #b5e4cf; --shade: #9ed5bc; --ink: #38190a; --quiet: #54452f; --dough: #fdeabb; --rim: #f4c275; --burnt: #5b260c;
+  --bean: #87343f; --cust: #ffd45c; --taro: #bca1e6; --cream: #fff3d9;
+  --s: calc(var(--u) * 1.02); --cake: 180; --over: calc(var(--s) * 13);                                 /* one unit of the cake drawings (a cake is 208 wide), and how many of them stand above the first tool */
+  --name: min(var(--u) * 61, var(--row) * .58); --fact: max(16px, var(--u) * 17); --near: calc(var(--u) * 3); --small: max(14px, var(--u) * 15);
+  --n: 5; --row: min(var(--u) * 106, (var(--high) - var(--u) * 246) / var(--n)); --pad: calc(var(--u) * 23);      /* --n: the most tools in one column */
 }
-@supports (height: 100svh) { :root { --vh: 100svh; } }
-* { box-sizing: border-box; }
-html { height: 100%; background: #e8eff8; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body {
-  margin: 0; min-height: var(--vh); display: grid; justify-content: center; align-items: start;
-  grid-template: auto minmax(0, 5fr) auto minmax(0, 6fr) auto / var(--wide);   /* top · air · the tools · air · foot */
-  color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
-  word-break: keep-all; overflow-wrap: anywhere;   /* Chinese breaks only where the page says (<wbr>) */
-  overflow-x: clip;   /* (the grid's outer places reach past its icons: empty, nothing to scroll to) */
-}
-h1, h2, p { margin: 0; }
+@supports (height: 1svh) { :root { --vh: 1svh; } }          /* a tablet's browser bar never covers the page's foot */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--ground); -webkit-text-size-adjust: 100%; }
+body { color: var(--ink); font: var(--fact)/1.35 'ZY Text', 'PingFang TC', 'Microsoft JhengHei', sans-serif; font-synthesis: none; -webkit-tap-highlight-color: transparent; }
+ul { list-style: none; }
+i { font-style: normal; }
 a { color: inherit; text-decoration: none; }
-[hidden] { display: none !important; }
-:focus-visible { outline: 3px solid #1c5ed6; outline-offset: 3px; }
-.file-in { display: none; }
+svg { display: block; overflow: visible; }
+button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.file { position: fixed; top: 0; }          /* (at the page's end it would make it a pixel longer) */
+.v-photo, [data-view=photo] .v-all, .shut, .asked, .ask, .ask button, .t-drop, .t-other, .t-down, .h-touch, .toast[hidden] { display: none; }
+[data-view=photo] .v-photo { display: inline; }
 
-.ground { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: linear-gradient(#e8eff8, #fbfcfe 86%); }
-.land { position: absolute; right: 0; bottom: 0; display: block; width: max(100%, 1000px); height: calc(92 * var(--u)); }
+.page { display: grid; grid-template: minmax(var(--high), auto) / auto auto auto auto; justify-content: space-between; max-width: calc(var(--u) * 1660); margin: 0 auto; padding: 0 calc(var(--u) * 38) 0 calc(var(--u) * 42); }
+.stall { display: contents; }
 
-/* ================= the view: which tools, and its own words ================= */
-html:not([data-world="photo"]) .v-photo, html[data-world="photo"] .v-all { display: none !important; }
-html[data-world="photo"] .tool:not(.ph) { display: none; }
-html[data-world="photo"] .group[style*="--photo:0;"] { display: none; }
-.group { --span: var(--n); }
-html[data-world="photo"] .group { --span: var(--photo); }
-/* the desk tools (照片挑選, 影片剪輯; maimai 剪輯's choice for a dropped file) aren't offered on a phone: html[data-phone],
-   from ZT.PHONE — the same test in the CSS and the JS (without JS: written out here; keep the two the same) */
-html[data-phone] .desk-tool { display: none !important; }
-html[data-phone] .group { --span: calc(var(--n) - var(--desk)); }
-html[data-phone][data-world="photo"] .group { --span: calc(var(--photo) - var(--desk)); }
-@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
-  html:not(.js) .desk-tool { display: none !important; }
-  html:not(.js) .group { --span: calc(var(--n) - var(--desk)); }
-  html:not(.js)[data-world="photo"] .group { --span: calc(var(--photo) - var(--desk)); }
-}
+/* whose it is */
+.me { grid-area: 1 / 1; padding-top: calc(var(--u) * 34); white-space: nowrap; }
+.brand { font: max(14px, var(--u) * 25)/1 var(--head); }
+h1 { font: 400 calc(var(--u) * 82)/.93 'ZY Title', var(--head); margin: calc(var(--u) * 14) 0 calc(var(--u) * 20) calc(var(--u) * 3); }
+.first { letter-spacing: .095em; }
+.wheel { display: inline-block; width: .96em; height: .9em; vertical-align: -.09em; margin: 0 -.01em 0 .09em; }
+.mark { width: .93em; } [data-view=photo] .wheel { margin-left: .02em; }
+.say { font-size: max(14px, var(--u) * 18); line-height: 1.6; min-height: calc(var(--u) * 134); }
+/* 「輪子」, each on a small one */
+.w { display: inline-grid; place-content: center; width: 1.3em; height: 1.3em; margin: -.3em .1em; border-radius: 50%; background: #e39c43; box-shadow: 0 0 0 .1em var(--rim), 0 .12em 0 .08em #c98a3c; color: #4a1f08; font: 1em/1 var(--head); vertical-align: -.04em; } .w + .w { margin-left: 0; }
+.ask strong { display: block; font: 400 calc(var(--u) * 32)/1.16 'ZY Num', var(--head); letter-spacing: -.045em; margin-bottom: calc(var(--u) * 2); }
+[data-state=ask] .ask strong { font-size: calc(var(--u) * 41); }
+[data-state=ask] .ask strong:has(+ .why) { font-size: calc(var(--u) * 36); }
+.view { display: flex; font: max(16px, var(--u) * 25)/1 var(--head); --in: calc(var(--u) * 17); }
+.view a { display: grid; align-content: center; padding: calc(var(--u) * 11) var(--in); border-radius: calc(var(--u) * 13); text-decoration: underline; text-underline-offset: .3em; text-decoration-thickness: .1em; }
+.view a[aria-current] { background: var(--ink); color: var(--dough); text-decoration: none; }
+.view a:first-child:not([aria-current]) { margin-left: calc(var(--in) * -1); }
+.view a[aria-current]:not(:focus-visible) { border-radius: 46% 54% 50% 50% / 62% 55% 60% 50%; }          /* pressed by hand, like the cakes */
 
-/* ================= the top: name, and the switch ================= */
-.top { position: relative; z-index: 95; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: calc(26 * var(--u)); }
-.brand { display: flex; align-items: center; gap: calc(12 * var(--u)); border-radius: 10px; font-size: max(1.0625rem, 19 * var(--u)); font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
-.brand img { display: block; width: calc(38 * var(--u)); height: calc(38 * var(--u)); }
-.switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 3px; border-radius: 12px; background: #dbe3ee; }
-.switch button {
-  position: relative; min-width: calc(74 * var(--u)); height: max(38px, 38 * var(--u)); padding: 0 16px; border: 0; border-radius: 9px; background: none;
-  color: var(--ink-2); font: inherit; font-size: max(.9375rem, 15.5 * var(--u)); font-weight: 600; white-space: nowrap; cursor: pointer; transition: color .2s;
-}
-.switch button[aria-selected="true"], html[data-world="all"] .switch:not([data-to]) [data-world="all"], html[data-world="photo"] .switch:not([data-to]) [data-world="photo"] { color: var(--ink); }
-.switch-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 9px; background: #fff; box-shadow: 0 1px 3px rgb(27 40 70 / .18); transition: transform .3s cubic-bezier(.3, .9, .3, 1); }
-/* (pressed: the thumb moves at once, above the sweep) */
-html[data-world="photo"] .switch:not([data-to]) .switch-thumb, .switch[data-to="photo"] .switch-thumb { transform: translateX(100%); }
-@media (pointer: coarse) { .switch button { height: max(44px, 44 * var(--u)); } }
+/* three kinds, three fillings */
+.kind { position: relative; grid-row: 1; align-self: start; margin: calc(var(--u) * 18) 0 0 var(--over); padding: 0 var(--pad); color: var(--on); }
+.kind:nth-child(1) { grid-column: 2; } .kind:nth-child(2) { grid-column: 3; } .kind:nth-child(3) { grid-column: 4; }
+.k-video { --fill: var(--bean); --lip: #6b2631; --on: var(--cream); }
+.k-photo { --fill: var(--cust); --lip: #f0b334; --on: var(--ink); }
+.k-pdf { --fill: var(--taro); --lip: #9d7fd0; --on: var(--ink); }
+.k-audio { --fill: #565064; --lip: #413c4d; --on: var(--cream); }          /* the next kind: black sesame */
+/* the filling falls straight down from the left corner of the cut, so the cake stands out a little on that side */
+.kind h2 { margin-left: calc(var(--pad) * -1 - var(--s) * 3 - var(--over)); height: calc(var(--s) * var(--cake)); }
+.cake { width: calc(var(--s) * 208); }
+.lists { display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: space-between; column-gap: calc(var(--u) * 42); }
+.filling { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; }
+.top > path { fill: var(--fill); } .lip path { fill: var(--lip); }
+.bit path { fill: #9c4854; } .bit path + path { fill: none; stroke: #b87480; stroke-width: 1.7; stroke-linecap: round; } .bit.low path { fill: var(--lip); }
+.k-pdf .bit path { fill: #cfbdf0; } .k-pdf .bit.low path { fill: #a78ad8; } .speck { fill: #8f6fc0; }
+/* room to grow: more than five in a column and every row moves closer; when PDF needs the place, the shell goes up to the title */
+:root:not([data-view=photo]):has(li:nth-child(6)) { --n: 6; --near: 0px; } :root:not([data-view=photo]):has(li:nth-child(7)) { --n: 7; --name: min(var(--u) * 58, var(--row) * .54); } :root:not([data-view=photo]):has(li:nth-child(8)) { --n: 8; } :root:not([data-view=photo]):has(li:nth-child(9)) { --n: 9; }
+html:not(.poured) .lists { background: var(--fill); margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); border-radius: 0 0 calc(var(--u) * 30) calc(var(--u) * 30); box-shadow: 0 calc(var(--u) * 8) 0 var(--fill); }
+html:not(.poured) .kind h2::after { content: ''; position: absolute; z-index: -1; inset: calc(var(--s) * 146) 0 auto; height: calc(var(--s) * 60); background: var(--fill); border-radius: 0 calc(var(--s) * 40) 0 0; }
 
-/* ================= the title, and the one line under it ================= */
-main { grid-row: 3; min-width: 0; }
-.world { padding-block: calc(14 * var(--u)); }
-.lead { margin-bottom: calc(34 * var(--u)); text-align: center; }
-h1 { font-size: calc(44 * var(--u)); line-height: 1.25; font-weight: 700; letter-spacing: .01em; }
-.say { margin-top: calc(12 * var(--u)); color: var(--ink-2); font-size: max(1rem, 17 * var(--u)); line-height: 1.9; }
-.pick-btn {
-  position: relative; margin-left: .5em; padding: .2em .75em; border: 0; border-radius: .55em; background: #fff; color: var(--ink); font: inherit; line-height: 1.5; font-weight: 600; cursor: pointer;
-  box-shadow: 0 0 0 1px rgb(27 40 70 / .1), 0 1px 3px rgb(27 40 70 / .12); transition: box-shadow .15s;
-}
-.pick-btn::before { content: ""; position: absolute; inset: -7px -4px; }   /* (44 px to a finger) */
-.pick-btn:active, .pick-btn.busy { background: #eef2f8; }
-.d-mob, .held, .no-js { display: none; }
-@media (hover: none) and (pointer: coarse) { .d-desk, .foot-tip { display: none; } .d-mob { display: inline; } }
-/* without JS: the icons are links and work; the switch and the button would do nothing, so they aren't there */
-html:not(.js) :is(.switch, .idle) { display: none; }
-html:not(.js) .no-js { display: inline; }
+.tool { --out: calc(var(--u) * 15); position: relative; isolation: isolate; display: grid; align-content: center; min-height: var(--row); margin: 0 calc(var(--out) * -1); padding: 0 var(--out); white-space: nowrap; }
+.tool b { display: flex; align-items: center; font: 400 var(--name)/1 var(--head); letter-spacing: -.05em; margin-left: -.04em; }
+.az { font-size: .7em; letter-spacing: -.02em; } .lo { letter-spacing: -.015em; } .lo:first-child { margin-left: .035em; } .sp { letter-spacing: -.2em; }
+.fact { line-height: 1.3; margin-top: var(--near); } .c { margin: 0 -.1em; }
+.new { display: grid; place-content: center; width: max(20px, .42em); height: max(20px, .42em); margin: 0 0 .06em .24em; border-radius: 50%; background: var(--rim); color: var(--burnt); letter-spacing: 0; }
+.new::before { content: '新'; font: max(14px, .27em)/1 var(--head); font-size: max(14px, calc(var(--name) * .275)); }
+/* the pointer lifts a piece of dough under the name (filling.js draws it to the body's own outline) */
+.spot { position: absolute; z-index: -1; pointer-events: none; fill: var(--dough); opacity: 0; }
+.tool:focus-visible, .tool.over { color: var(--ink); outline: 0; } .tool:focus-visible .spot, .tool.over .spot { opacity: 1; stroke: var(--ink); stroke-width: calc(var(--u) * 4); }
+/* so does a finger, and the tool that is usually meant lies on one by itself */
+.tool:active, .tool.best { color: var(--ink); } .tool:active .spot, .tool.best .spot { opacity: 1; }
+@media (hover: hover) { .tool:hover { color: var(--ink); } .tool:hover .spot { opacity: 1; } .lists:has(.tool:hover) .best:not(:hover, :focus-visible) .spot { opacity: 0; } .k-video .lists:has(.tool:hover) .best:not(:hover, :focus-visible) { color: var(--on); } }
+html:not(.poured) .tool:hover, html:not(.poured) .tool:focus-visible { background: var(--dough); border-radius: calc(var(--u) * 24); }
 
-/* ================= the tools: one grid, a group as wide as it has tools ================= */
-.shelf { display: grid; grid-template-columns: repeat(var(--cols), var(--pitch)); row-gap: var(--row); width: calc(var(--pitch) * var(--cols)); margin-left: calc((var(--wide) - var(--pitch) * var(--cols)) / 2); }
-.group { position: relative; grid-column: span min(var(--span), var(--cols)); display: grid; grid-template-columns: subgrid; align-content: start; row-gap: var(--row); padding-top: calc(var(--cap) * 1.4 + var(--under)); }
-@supports not (grid-template-columns: subgrid) { .group { display: flex; flex-wrap: wrap; margin-right: -1px; } .tool { margin-inline: calc((var(--pitch) - var(--icon)) / 2); } }   /* (Safari before 16, Chrome before 117) */
-.g-label { position: absolute; top: 0; left: calc((var(--pitch) - var(--icon)) / 2); font-size: var(--cap); line-height: 1.4; font-weight: 600; letter-spacing: .02em; color: var(--ink-2); }   /* (quieter than the names: a caption) */
-.tool { position: relative; justify-self: center; width: var(--icon); text-align: center; border-radius: calc(var(--icon) * .234); transition: opacity .2s; }
-.ico { display: block; width: var(--icon); height: var(--icon); border-radius: calc(var(--icon) * .234); box-shadow: 0 1px 2px rgb(27 40 70 / .14), 0 calc(10 * var(--u)) calc(22 * var(--u)) calc(-8 * var(--u)) rgb(27 40 70 / .34); transition: transform .22s cubic-bezier(.2, .9, .3, 1.3), box-shadow .22s; }
-.ico img { display: block; width: 100%; height: 100%; }
-.tool-name { position: relative; left: 50%; display: block; width: max-content; max-width: calc(var(--pitch) - var(--apart, .5em)); margin-top: calc(12 * var(--u)); transform: translateX(-50%); font-size: var(--name); line-height: 1.4; font-weight: 600; overflow-wrap: normal; }   /* (large text: a long name takes two lines, at its space) */
-/* what it does: under the name, when it's pointed at */
-.tool-desc, .drop-tag { position: absolute; top: 100%; left: 50%; width: max-content; transform: translate(-50%, 0); font-size: var(--small); line-height: 1.5; font-weight: 400; white-space: nowrap; pointer-events: none; }
-.tool-desc { color: var(--ink-2); opacity: 0; transition: opacity .15s; }
-.tool:focus-visible { outline: none; }
-.tool:focus-visible .ico { outline: 3px solid #1c5ed6; outline-offset: 4px; }
-.tool:focus-visible .tool-desc { opacity: 1; }
-.tool:active .ico { transform: scale(.95); filter: brightness(.9); transition-duration: .06s; }
-/* 「新」 after a tool's name for its first three weeks (home.js, from ZT.TOOLS[].added); it takes no room, so the name
-   stays in the middle */
-.new { position: relative; display: inline-block; width: 0; height: 1em; vertical-align: -.12em; }
-.new i { position: absolute; left: .4em; top: 50%; transform: translateY(-50%); padding: .1em .32em; border-radius: .35em; background: #fde3e0; color: #b5231a; font-size: max(.875rem, .78em); line-height: 1.3; font-style: normal; font-weight: 700; }
-
-/* a file held over the page: the tools that can't open it fade; over a tool, what letting go does */
-html[data-drag] .idle { display: none; }
-html[data-drag] .held { display: inline; }
-html[data-drag] .ground::after { content: ""; position: absolute; inset: 10px; border: 3px solid rgb(28 94 214 / .35); border-radius: 22px; }
-.tool.cant { opacity: .22; }
-.tool.cant.target { opacity: 1; }   /* (its icon stays faded, what it says is readable) */
-.tool.cant.target .ico { opacity: .35; }
-.tool.target .ico { transform: scale(1.08); }
-.tool.target .tool-desc { opacity: 0 !important; }
-.drop-tag { color: #1550b8; font-weight: 600; }
-.tool.cant .drop-tag { color: #a3221a; }
-.tool.busy .ico { filter: brightness(.9); }
-
-/* ================= 拍攝: five tools, so larger, and what each does ================= */
-html[data-world="photo"] { --cols: 5; --icon: calc(120 * var(--u)); --grid: min(960 * var(--u), var(--wide)); --name: max(1.0625rem, 20 * var(--u)); --small: max(.9375rem, 15.5 * var(--u)); }
-html[data-world="photo"] .tool-desc { position: static; display: block; width: auto; margin: calc(2 * var(--u)) -40px 0; transform: none; opacity: 1; }
-html[data-world="photo"] .tool.target .tool-desc { visibility: hidden; }
-html[data-world="photo"] .drop-tag { top: auto; bottom: 0; }
-
-.foot { grid-row: 5; position: relative; z-index: 95; display: flex; justify-content: space-between; gap: 4px 32px; padding-bottom: calc(20 * var(--u)); color: var(--ink-2); font-size: max(.875rem, 14.5 * var(--u)); line-height: 1.6; }   /* (the same in both views: it stands still in the sweep) */
-
-/* ================= a mouse: what lights up under it (a finger's tap would leave these stuck on) ================= */
+/* the lower half of a cake with nothing in it yet: the visitor's file is the filling */
+.put { grid-area: 1 / 3 / 2 / 5; align-self: end; justify-self: end; display: flex; align-items: center; gap: calc(var(--u) * 26); margin-bottom: calc(var(--u) * 30); text-align: right; }
+.pan { position: relative; display: block; flex: none; width: calc(var(--u) * 244); color: var(--burnt); }
+.pan-t { position: absolute; inset: 9% 0 auto; height: 70%; display: grid; place-content: center; font: calc(var(--u) * 38)/1 var(--head); letter-spacing: -.05em; white-space: nowrap; }
+.pan .ground { fill: var(--shade); } .pan .fill { fill: var(--fill, var(--rim)); transform: scale(0); transform-origin: 0 6px; transition: transform .22s cubic-bezier(.2, .7, .3, 1); } .pan [class^=in-] { opacity: 0; }
+.lift, .pan-t, .floor { transition: transform .12s; }
+.pan:active .lift { transform: translateY(2px); } .pan:active .pan-t { transform: translateY(2px); }
+.note { font-size: max(16px, var(--u) * 17); }
+.note strong { display: block; font: 400 max(14px, var(--u) * 27)/1.2 var(--head); letter-spacing: -.02em; white-space: nowrap; }
+.whole { display: inline-block; white-space: nowrap; }
+.view a:focus-visible, .pan:focus-visible, .asked button:focus-visible, .ask button:focus-visible, .t-down:focus-visible { outline: calc(var(--u) * 4) solid var(--ink); outline-offset: calc(var(--u) * 3); border-radius: calc(var(--u) * 13); }
 @media (hover: hover) {
-  .tool:hover .ico { transform: translateY(-4px) scale(1.04); box-shadow: 0 1px 2px rgb(27 40 70 / .1), 0 calc(20 * var(--u)) calc(30 * var(--u)) calc(-10 * var(--u)) rgb(27 40 70 / .4); }
-  .tool:hover .tool-desc { opacity: 1; }
-  .tool:active .ico { transform: scale(.95); }
-  .switch button:not([aria-selected="true"]):hover { color: var(--ink); }
-  .pick-btn:hover { box-shadow: 0 0 0 1px rgb(27 40 70 / .3), 0 2px 6px rgb(27 40 70 / .16); }
-  .opt:hover:not(:disabled) { border-color: var(--c); }
-  .ask-x:hover { border-color: var(--ink-2); }
+  .pan:hover:not(:active) .lift { transform: translateY(-4px); } .pan:hover:not(:active) .pan-t { transform: translateY(calc(var(--u) * -1)); } .pan:hover .floor { transform: translateY(5px); }
+  .view a:not([aria-current]):hover { background: var(--dough); text-decoration: none; }
+}
+.view a:not([aria-current]):active { background: var(--dough); }
+.foot { grid-area: 1 / 1; align-self: end; margin-bottom: calc(var(--u) * 34); display: grid; font-size: var(--small); line-height: 1.5; color: var(--quiet); }
+.foot span:nth-child(3) { margin-top: .5em; }
+
+/* a file is held over the page: what can take it stands on filling, a cake that can't is closed */
+[data-hold] { --quiet: #38675a; } [data-hold] .tool.no { color: var(--quiet); } [data-hold] .tool.no .fact { visibility: hidden; } [data-hold] .tool.no:is(:hover, :focus-visible) { color: var(--ink); } [data-hold] .tool.no:is(:hover, :focus-visible) .fact { visibility: visible; }
+[data-hold] .tool.no .new { background: var(--shade); color: #54452f; }
+[data-hold] .kind:not(.mine) .cut { display: none; } [data-hold] .kind:not(.mine) .shut { display: block; }
+[data-hold=video] .pan { --fill: var(--bean); color: var(--cream); } [data-hold=photo] .pan { --fill: var(--cust); color: var(--ink); } [data-hold=pdf] .pan { --fill: var(--taro); color: var(--ink); }
+[data-hold]:not([data-hold=any]) .pan .fill { transform: none; }          /* any: the browser doesn't say yet what file it is */
+[data-hold=video] .in-video, [data-hold=photo] .in-photo, [data-hold=pdf] .in-pdf { opacity: 1; transition: opacity .12s .16s; }
+/* and the page says what to do in the place of its own words */
+[data-hold] .own, [data-state] .t-pick, [data-state=sorry] .fine { display: none; } [data-hold] .ask { display: block; }
+[data-state=hold] .t-drop, [data-state=ask] .t-other, [data-state=sorry] .t-other, [data-state=ask] .t-down { display: inline; }
+.asked button, .ask button, .t-down { text-decoration: underline; text-underline-offset: .25em; padding: 13px 12px; margin: -13px -12px; }
+.asked button:focus-visible, .ask button:focus-visible, .t-down:focus-visible { outline-width: 3px; outline-offset: -8px; } .ask button { position: relative; z-index: 2; }
+#ask > :not(button), #sorry { pointer-events: none; }          /* swapped while files are held over them (see dragleave in home.js) */
+
+/* what is happening for a moment: reading a folder, on the way to a tool */
+.toast { position: fixed; z-index: 8; left: 16px; right: 16px; bottom: max(24px, env(safe-area-inset-bottom)); width: fit-content; margin: 0 auto; padding: 14px 24px; border-radius: 16px; background: var(--ink); color: var(--dough); font: max(18px, var(--u) * 22)/1.3 'ZY Text', 'PingFang TC', 'Microsoft JhengHei', sans-serif; }
+
+.sweep { position: fixed; inset: 0; overflow: hidden; z-index: 9; pointer-events: none; }
+.sweep[hidden] { display: none; }
+.sweep i { position: absolute; left: 50%; top: 50%; }
+
+@media (min-aspect-ratio: 1551/1000) and (min-width: 1200px) {
+  .box { margin-left: -.065em; } .pai { margin-left: -.045em; }
+  .page:has(.k-pdf li:nth-child(4)) .put, .page:has(.l1 li:nth-child(5)) .put { grid-area: 1 / 1; justify-self: start; flex-direction: column-reverse; align-items: start; gap: calc(var(--u) * 10); margin-bottom: calc(var(--u) * 144); text-align: left; }
+  .page:has(.k-pdf li:nth-child(4)) .pan, .page:has(.l1 li:nth-child(5)) .pan { width: calc(var(--u) * 206); } .page:has(.k-pdf li:nth-child(4)) .pan-t, .page:has(.l1 li:nth-child(5)) .pan-t { font-size: calc(var(--u) * 32); }
 }
 
-/* ================= files in: which tool ================= */
-.ask {
-  width: min(35rem, calc(100vw - 32px)); padding: 24px 24px 18px; border: 0; border-radius: 20px; color: var(--ink);
-  background: #fff; box-shadow: 0 0 0 1px var(--line), 0 30px 80px rgba(23, 32, 44, .25);
-}
-.ask::backdrop { background: rgba(23, 32, 44, .32); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
-.ask-n { font-size: .875rem; font-weight: 700; color: var(--muted); }
-.ask h2 { font-size: 1.45rem; margin: 2px 0 14px; }
-.ask-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.opt {
-  --c: var(--orchid); --soft: var(--orchid-soft);
-  position: relative; display: grid; justify-items: start; gap: 1px; padding: 13px 14px 13px 48px; border-radius: 14px; text-align: left; cursor: pointer;
-  border: 1px solid var(--line); background: #fff; color: inherit; font: inherit; transition: border-color .15s, background .15s; -webkit-tap-highlight-color: transparent;
-}
-.opt.rename { --c: var(--lime); --soft: var(--lime-soft); }
-.opt.reel { --c: var(--indigo); --soft: var(--indigo-soft); }
-.opt.mai { --c: var(--rose); --soft: var(--rose-soft); }
-.opt.conv { --c: var(--amber); --soft: var(--amber-soft); }
-.opt.fmt { --c: var(--sky); --soft: var(--sky-soft); }
-.opt.video { --c: #1c56bd; --soft: var(--blue-soft); }
-.opt.image { --c: #a84503; --soft: var(--orange-soft); }
-.opt.exif { --c: var(--gold); --soft: var(--gold-soft); }
-.opt.crop { --c: var(--pink); --soft: var(--pink-soft); }
-.opt kbd { position: absolute; left: 13px; top: 14px; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 7px; background: var(--soft); color: var(--c); font: 800 .875rem var(--mono); }
-.opt b { display: flex; align-items: center; gap: 7px; font-size: 1.06rem; }
-.opt b img { width: 22px; height: 22px; border-radius: 6px; flex: none; }
-.opt span { font-size: .875rem; color: var(--ink-2); }
-.opt.best { border-color: var(--c); background: var(--soft); box-shadow: 0 0 0 1px var(--c); }
-.opt.best kbd { background: var(--c); color: #fff; }
-.opt.best::after { content: "建議"; position: absolute; right: 12px; top: 12px; font-size: .875rem; font-weight: 800; color: var(--c); }
-.opt:disabled { opacity: .4; cursor: not-allowed; }
-.ask-why { min-height: 1.4em; margin-top: 12px; color: var(--ink-2); font-size: .875rem; }
-.ask-why:empty { display: none; }
-.ask form { display: flex; justify-content: flex-end; margin-top: 14px; }
-.ask-x { min-height: 38px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
-@media (min-width: 1700px) and (min-height: 880px) { .ask { zoom: 1.25; } }   /* (as large as the page behind it) */
-@media (min-width: 2300px) and (min-height: 1200px) { .ask { zoom: 1.6; } }
-
-.toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 96; width: max-content; max-width: calc(100vw - 32px); padding: 10px 18px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 1rem; line-height: 1.5; box-shadow: 0 8px 24px rgb(0 0 0 / .2); }
-
-/* Windows' high contrast: the chosen view and the button need an edge */
-@media (forced-colors: active) {
-  .switch, .pick-btn { border: 1px solid ButtonText; }
-  .switch button[aria-selected="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+/* on a computer the way back stands right after the question */
+@media (min-aspect-ratio: 1551/1000) and (min-width: 1200px) {
+  [data-state=ask] .t-down { display: none; } .ask button { display: inline; white-space: nowrap; } .ask .why { margin-right: .8em; } [data-state=ask] .ask strong:not(:has(+ .why)) { font-size: calc(var(--u) * 36); }
 }
 
-/* ================= the sweep between the views ================= */
-/* three bands from the bottom left to the top right (sized and moved by home.js) */
-.sweep { position: fixed; inset: 0; z-index: 90; overflow: hidden; touch-action: none; }
-.sweep i { position: absolute; left: 50%; top: 50%; display: block; will-change: transform; }
-/* after it: the view is already there (no fading in behind the band), its icons settle a few pixels */
-@media (prefers-reduced-motion: no-preference) {
-  .world.enter .in { animation: rise .3s cubic-bezier(.16, 1, .3, 1) backwards; animation-delay: calc(var(--i, 0) * 14ms); }
-  .world.enter .tool-desc { transition: none; }
-  @keyframes rise { from { transform: translate(-6px, 6px); } }
+/* 拍攝: the photographers' five, larger, in the order of their work */
+[data-view=photo] .k-video, [data-view=photo] .k-pdf, [data-view=photo] .k-audio, [data-view=photo] li:not(.ph) { display: none; }
+[data-view=photo] .l1 { order: -1; }
+@media (min-aspect-ratio: 1551/1000) and (min-width: 1200px) {
+  [data-view=photo] { --s: calc(var(--u) * 1.12); --row: calc(var(--u) * 152); --name: calc(var(--u) * 104); --fact: max(16px, var(--u) * 24); --near: 0px; --pad: calc(var(--u) * 58); }
+  [data-view=photo] .page { justify-content: normal; grid-template-columns: calc(var(--u) * 296) auto; }
+  [data-view=photo] .k-photo { grid-column: 2 / 5; justify-self: start; } [data-view=photo] .put { grid-column: 1 / 5; flex-direction: column-reverse; gap: calc(var(--u) * 12); text-align: center; } [data-view=photo] .pan { width: calc(var(--u) * 250); } [data-view=photo] .pan-t { font-size: calc(var(--u) * 39); }
+  [data-view=photo] .lists { column-gap: calc(var(--u) * 112); }
 }
-@media (prefers-reduced-motion: reduce) { .ico, .tool, .tool-desc, .switch-thumb { transition: none; } }
-/* without motion: a quick fade */
-.world.fade { animation: fade .2s ease-out; }
-@keyframes fade { from { opacity: 0; } }
 
-/* ================= sizes ================= */
-/* more than 14 tools make a third row on a computer: <html data-rows="3"> makes room for it (21 places) */
-@media (min-width: 601px) { html[data-rows="3"][data-world="all"] { --rows-h: 960; --icon: calc(92 * var(--u)); --row: calc(38 * var(--u)); } }
-/* a tablet on its side, a small window */
-@media (min-width: 901px) and (max-width: 1300px) { :root { --u: min(clamp(.72px, min(100vw / 1260, var(--vh) / var(--rows-h)), 1.12px) * var(--k), var(--fits)); } }
-/* 「新」 where names stand close: no room for the word, a dot */
-@media (max-width: 1100px), (max-height: 700px) { .new i { left: 5px; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: #e0352b; overflow: hidden; text-indent: 20px; } }
-@media (min-width: 901px) and (max-height: 560px) { .say { margin-top: calc(6 * var(--u)); } }
-/* a tablet held upright: five across */
-@media (max-width: 900px) {
-  :root { --cols: 5; --apart: 0px; --u: clamp(.68px, min(100vw / 820, var(--vh) / 1000), 1.15px); --wide: min(100vw - 104 * var(--u), 800 * var(--u)); --icon: calc(104 * var(--u)); --row: calc(58 * var(--u)); }
-  .lead { margin-bottom: calc(50 * var(--u)); }
-  .land { height: calc(130 * var(--u)); }
-  html[data-world="photo"] { --cols: 3; --icon: calc(140 * var(--u)); --grid: calc(600 * var(--u)); }
+/* tablets lying down and squarish windows: the title above, the bodies across the whole width */
+@media (max-aspect-ratio: 155/100), (max-width: 1199px) {
+  :root { --u: min(100vw / 1180, var(--high) / 820); --s: calc(var(--u) * .94); --row: min(var(--u) * 122, (var(--high) - var(--u) * 354) / var(--n)); --name: min(var(--u) * 58, var(--row) * .58); --pad: calc(var(--u) * 24); --kinds: 3; --near: calc(var(--u) * 2); }
+  .page { grid-template: auto 1fr auto / repeat(var(--kinds), auto); min-height: var(--high); max-width: calc(var(--u) * 1300); padding: 0 calc(var(--u) * 32); }
+  .me { grid-area: 1 / 1 / 2 / -1; width: 0; min-width: 100%; display: grid; grid-template: 'brand say view' auto 'h1 say view' auto / auto auto 1fr; column-gap: calc(var(--u) * 34); align-items: end; padding-top: calc(var(--u) * 22); }
+  .brand { grid-area: brand; font-size: max(14px, var(--u) * 21); }
+  h1 { grid-area: h1; margin: calc(var(--u) * 7) 0 0; font-size: calc(var(--u) * 70); } h1 br { display: none; }
+  .say { grid-area: say; font-size: max(14px, var(--u) * 16); line-height: 1.45; min-height: 0; } .ask strong { font-size: calc(var(--u) * 26); } [data-state=ask] .ask strong { font-size: calc(var(--u) * 32); } [data-state=ask] .ask strong:has(+ .why) { font-size: calc(var(--u) * 28); }
+  .view { grid-area: view; justify-self: end; } .view a:last-child:not([aria-current]) { margin-right: calc(var(--in) * -1); } .view a:first-child:not([aria-current]) { margin-left: 0; }
+  .kind { margin-top: calc(var(--u) * 14); } .kind:nth-child(n) { grid-row: 2; grid-column: 1; } .kind:nth-child(2) { grid-column: 2; } .kind:nth-child(3) { grid-column: 3; } .kind:nth-child(4) { grid-column: 4; }
+  .put { grid-area: 2 / 2 / 3 / -1; margin-bottom: 0; } .pan { width: calc(var(--u) * 220); } .pan-t { font-size: calc(var(--u) * 35); }
+  .foot { grid-area: 3 / 1 / 4 / -1; display: flex; justify-content: flex-end; margin: calc(var(--u) * 10) 0 calc(var(--u) * 14); } .foot span:nth-child(2) { margin-right: 1.4em; } .foot span:nth-child(3) { margin: 0 .3em 0 0; }
+  [data-view=photo] { --s: calc(var(--u) * 1.2); --row: calc(var(--u) * 116); --name: calc(var(--u) * 74); --fact: max(16px, var(--u) * 21); --near: calc(var(--u) * 1); --pad: calc(var(--u) * 50); }
+  [data-view=photo] .page { grid-template-columns: 100%; } [data-view=photo] .me, [data-view=photo] .foot { grid-column: 1; }
+  [data-view=photo] .k-photo { grid-area: 2 / 1; justify-self: start; } [data-view=photo] .put { grid-area: 2 / 1; }
+  [data-view=photo] .lists { column-gap: calc(var(--u) * 200); }
 }
-@media (min-width: 601px) and (max-width: 900px) {
-  html[data-rows="3"][data-world="all"] { --cols: 7; --icon: calc(78 * var(--u)); --name: 1rem; --row: calc(58 * var(--u)); }
-  html[data-rows="3"] .tool-name { width: var(--pitch); max-width: none; white-space: normal; }
-  html[data-rows="3"] .tool-name > span:not(.new) { display: block; }
+/* four kinds stand closer */
+@media (min-aspect-ratio: 881/1000) and (min-width: 900px) {
+  :root:has(.kind:nth-child(4)) { --kinds: 4; } .page:has(.kind:nth-child(4)) { max-width: calc(var(--u) * 1440); }
 }
-@media (min-width: 601px) and (max-width: 900px) and (max-height: 760px) { :root { --row: calc(44 * var(--u)); } .lead { margin-bottom: calc(34 * var(--u)); } }
-/* a phone: four across, like its own home screen */
-@media (max-width: 600px) {
-  :root { --cols: 4; --u: 1px; --wide: calc(100vw - 52px); --icon: 64px; --row: 24px; --under: 9px; --name: 1rem; --cap: 1rem; --small: .875rem; }
-  .top { padding-top: max(14px, env(safe-area-inset-top)); }
-  .brand { gap: 10px; }
-  .brand img { width: 36px; height: 36px; }
-  .switch button { min-width: 58px; padding: 0 12px; }
-  h1 { font-size: 34px; }
-  .say { margin-top: 10px; }
-  .lead { margin-bottom: 24px; }
-  .tool-name { width: var(--pitch); max-width: none; margin-top: 8px; line-height: 1.3; white-space: normal; }
-  .tool-name > span:not(.new) { display: block; }
-  .land { height: 84px; }
-  .foot { justify-content: center; padding-bottom: max(14px, env(safe-area-inset-bottom)); text-align: center; }
-  html[data-world="photo"] { --cols: 2; --icon: 88px; --grid: 232px; --row: 30px; --name: 1.0625rem; --small: .9375rem; }
-  .ask { padding: 22px 18px 16px; }
-  .ask-opts { grid-template-columns: 1fr; gap: 8px; }
-  .opt { padding: 12px 14px 12px 48px; }
-  .opt kbd { top: 50%; margin-top: -12px; }
+@media (min-aspect-ratio: 881/1000) and (max-aspect-ratio: 155/100) and (min-width: 900px) and (max-width: 1420px) {
+  :root:has(.kind:nth-child(4)) { --name: min(var(--u) * 47, var(--row) * .58); --pad: calc(var(--u) * 17); --s: calc(var(--u) * .9); } .page:has(.kind:nth-child(4)) { padding: 0 calc(var(--u) * 24); } .page:has(.kind:nth-child(4)) .tool { --out: calc(var(--u) * 10); }
 }
-@media (max-width: 600px) and (max-height: 700px) {
-  :root { --row: 14px; --under: 6px; }
-  .top { padding-top: 10px; }
-  .world { padding-block: 6px; }
-  .lead { margin-bottom: 12px; }
-  .tool-name { margin-top: 6px; }
-  .land { height: 56px; }
-  .foot { padding-bottom: 10px; }
+
+@media (min-aspect-ratio: 881/1000) and (max-aspect-ratio: 155/100) and (min-width: 900px), (min-width: 900px) and (max-width: 1199px) and (min-aspect-ratio: 881/1000) {
+  .page:has(.k-pdf li:nth-child(4)) .put, .page:has(.l1 li:nth-child(5)) .put { grid-area: 1 / 1 / 2 / -1; justify-self: end; margin: 0 calc(var(--u) * 210) calc(var(--u) * -6) 0; }
+  .page:has(.k-pdf li:nth-child(4)) .pan, .page:has(.l1 li:nth-child(5)) .pan { width: calc(var(--u) * 148); }
+  .page:has(.k-pdf li:nth-child(4)) .pan-t, .page:has(.l1 li:nth-child(5)) .pan-t { font-size: calc(var(--u) * 22); }
+  .page:has(.k-pdf li:nth-child(4)) .note, .page:has(.l1 li:nth-child(5)) .note { display: none; }
 }
-/* a narrow one (a folded phone's cover, 320–350): the icons a little smaller, the names at their floor */
-@media (max-width: 350px) { :root { --wide: calc(100vw - 40px); --icon: 58px; } h1 { font-size: 30px; } .brand { font-size: 16px; } .switch button { min-width: 50px; padding: 0 8px; } .new i { left: 2px; width: 6px; height: 6px; } }
-/* a short phone upright (320 × 568): the chooser a little tighter */
-@media (max-width: 600px) and (max-height: 600px) and (orientation: portrait) {
-  .ask { padding-top: 16px; }
-  .ask h2 { margin-bottom: 10px; }
-  .ask-opts { gap: 6px; }
-  .opt { padding-top: 7px; padding-bottom: 7px; }
-  .ask-why { margin-top: 8px; }
+
+/* squarish windows: 拍攝 takes the room */
+@media (min-aspect-ratio: 881/1000) and (max-aspect-ratio: 115/100) and (min-width: 900px) {
+  [data-view=photo] { --s: calc(var(--u) * 1.5); --row: calc(var(--u) * 158); --name: calc(var(--u) * 102); --fact: max(16px, var(--u) * 26); --pad: calc(var(--u) * 58); } [data-view=photo] .lists { column-gap: calc(var(--u) * 130); }
 }
-/* a phone on its side: two rows of six, the page scrolls a little */
-@media (orientation: landscape) and (max-height: 500px) and (min-width: 560px) and (max-width: 1000px) {
-  :root { --cols: 6; --u: .8px; --wide: min(100vw - 112px, 760px); --icon: 64px; --row: 22px; }
-  .top { padding-top: 12px; }
-  .say { margin-top: 5px; }
-  .lead { margin-bottom: 12px; }
-  .land { height: 50px; }
-  .foot { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
-  html[data-world="photo"] { --cols: 5; --icon: 72px; --grid: min(100vw - 112px, 640px); --name: 1rem; --small: .875rem; }
-  html[data-phone][data-world="photo"] { --cols: 4; --grid: min(100vw - 112px, 520px); }
-  /* the dialog: the choices two by two, 取消 up in the corner, so it all fits the little height */
-  .ask { width: min(720px, calc(100vw - 32px)); padding: 14px 18px 12px; }
-  .ask-opts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  html[data-phone] #askOpts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ask form { position: absolute; top: 14px; right: 18px; margin: 0; }
+
+/* a tablet held upright: two by two, 影片 over PDF, 照片 over the shell */
+@media (max-aspect-ratio: 88/100), (max-width: 899px) and (min-height: 501px) {
+  :root { --u: min(100vw / 820, max(var(--vh) * 100 / 1180, .76px) * var(--k)); --s: calc(var(--u) * .8); --row: calc(var(--u) * 77); --name: calc(var(--u) * 44); --fact: max(16px, var(--u) * 16); --near: calc(var(--u) * 1); --pad: calc(var(--u) * 21); }
+  :root:not([data-view=photo]):has(li:nth-child(6)) { --row: calc(var(--u) * 62); --name: calc(var(--u) * 38); } :root:not([data-view=photo]):has(li:nth-child(7)) { --s: calc(var(--u) * .62); --row: calc(var(--u) * 49.5); --name: calc(var(--u) * 29); --near: 0px; } :root:not([data-view=photo]):has(li:nth-child(7)) .fact { line-height: 1.15; }
+  .page { grid-template: auto auto 1fr / auto auto; padding: 0 calc(var(--u) * 34); max-width: calc(var(--u) * 940); }
+  .me { grid-area: 1 / 1 / 2 / 3; grid-template: 'brand view' auto 'h1 say' auto / auto 1fr; column-gap: calc(var(--u) * 26); padding-top: calc(var(--u) * 18); }
+  .brand { font-size: calc(var(--u) * 25); align-self: center; } h1 { font-size: calc(var(--u) * 84); margin-top: calc(var(--u) * 10); }
+  .say { font-size: max(14px, var(--u) * 15.5); line-height: 1.5; justify-self: end; margin-bottom: calc(var(--u) * 6); } .w { width: 1.3em; height: 1.3em; margin: -.3em .03em; } .ask { width: 11.8em; } .ask strong { font-size: calc(var(--u) * 26); } [data-state=ask] .ask strong { font-size: calc(var(--u) * 35); } [data-state=ask] .ask strong:has(+ .why) { font-size: calc(var(--u) * 26); } [data-hold] .say { margin-bottom: calc(var(--u) * -8); }
+  .kind { margin-top: calc(var(--u) * 22); }
+  .kind:nth-child(1) { grid-area: 2 / 1; } .kind:nth-child(2) { grid-area: 2 / 2; } .kind:nth-child(3) { grid-area: 3 / 1; margin: calc(var(--u) * 32) 0 calc(var(--u) * 34) var(--over); } .kind:nth-child(4) { grid-area: 3 / 2; margin-top: calc(var(--u) * 32); }
+  .k-video, .k-pdf { width: max(var(--u) * 246, var(--fact) * 12.3 + var(--pad) * 2); } .lists { column-gap: calc(var(--u) * 16); }
+  .put { grid-area: 3 / 2; align-self: start; justify-self: center; flex-direction: column-reverse; gap: calc(var(--u) * 14); margin-top: calc(var(--u) * 50); text-align: center; }
+  .pan { width: calc(var(--u) * 290); } .pan-t { font-size: calc(var(--u) * 45); } .note strong { font-size: calc(var(--u) * 30); }
+  .foot { grid-area: 3 / 2; align-self: end; justify-self: center; display: block; text-align: center; margin-bottom: calc(var(--u) * 24); } .foot span:nth-child(2) { margin: 0; } .foot span:nth-child(2)::after { content: '\A'; white-space: pre; }
+  [data-view=photo] { --s: calc(var(--u) * 1.16); --row: calc(var(--u) * 142); --name: calc(var(--u) * 94); --fact: max(16px, var(--u) * 23); --near: calc(var(--u) * 1); --pad: calc(var(--u) * 42); }
+  [data-view=photo] .page { grid-template-rows: auto auto 1fr; } [data-view=photo] .k-photo { grid-area: 2 / 1; justify-self: stretch; } [data-view=photo] .lists { column-gap: 0; }
+  [data-view=photo] .put { grid-area: 3 / 1; justify-self: end; margin: calc(var(--u) * 14) calc(var(--u) * 6) 0 0; } [data-view=photo] .foot { grid-area: 3 / 1; justify-self: start; text-align: left; }
 }
-html[data-phone] .ask .opt kbd { display: none; }   /* (no keyboard) */
-html[data-phone] .ask .opt { padding-left: 14px; }
-@media (orientation: landscape) and (max-height: 500px) and (max-width: 760px) {   /* (a small one: the long names on two lines) */
-  .tool-name { width: var(--pitch); max-width: none; white-space: normal; line-height: 1.3; }
-  .tool-name > span:not(.new) { display: block; }
+@media (max-aspect-ratio: 88/100) and (min-width: 740px) { .fact .v-all { display: none; } .lists { column-gap: calc(var(--u) * 38); } }
+@media (max-aspect-ratio: 88/100) and (min-width: 670px) {          /* with a fourth kind the shell stands beside it, smaller */
+  .page:has(.kind:nth-child(4)) { grid-template-rows: auto auto auto 1fr; } .kind:nth-child(4) { justify-self: start; width: max(var(--u) * 246, var(--fact) * 12.3 + var(--pad) * 2); }
+  .page:has(.kind:nth-child(4)) .put { grid-area: 3 / 2; justify-self: end; margin: calc(var(--u) * 150) 0 0; } .page:has(.kind:nth-child(4)) .pan { width: calc(var(--u) * 180); } .page:has(.kind:nth-child(4)) .pan-t { font-size: calc(var(--u) * 28); }
+  .page:has(.kind:nth-child(4)) .note .d-desk { display: none; } .page:has(.kind:nth-child(4)) .note strong { font-size: calc(var(--u) * 24); }
+  .page:has(.kind:nth-child(4)) .foot { grid-area: 4 / 1 / 5 / 3; margin: 0 0 calc(var(--u) * 16); } .page:has(.kind:nth-child(4)) .foot span:nth-child(2)::after { content: '　'; }
+  .page:has(.kind:nth-child(4)) .kind:nth-child(3) { margin-bottom: calc(var(--u) * 20); }
 }
-/* two screens (a folding phone half open): everything on the left one, nothing under the fold */
-@media (horizontal-viewport-segments: 2) {
-  :root { --cols: 4; --icon: 72px; --wide: calc(env(viewport-segment-width 0 0, 50vw) - 56px); }
-  body { justify-content: start; padding-left: 28px; }
+/* a phone: one body under the other, two tools to a line */
+@media (max-width: 669px) and (min-height: 501px), (max-width: 639px) {
+  :root { --u: min(100vw / 390, 1.25px * var(--k)); --s: calc(var(--u) * .46); --cake: 160; --row: max(52px, var(--u) * 61); --name: calc(var(--u) * 33); --fact: max(14px, var(--u) * 14); --small: max(14px, var(--u) * 13.5); --near: calc(var(--u) * 2); --pad: calc(var(--u) * 15); }
+  :root:not([data-view=photo]):has(li:nth-child(6)) { --row: max(52px, var(--u) * 61); --name: calc(var(--u) * 33); }
+  .page { grid-template: auto auto auto auto auto auto / 100%; justify-content: stretch; padding: 0 calc(var(--u) * 14) calc(var(--u) * 18); max-width: calc(var(--u) * 390); align-content: start; }
+  .me { grid-area: 1 / 1; grid-template: 'brand view' auto 'h1 h1' auto 'say say' auto / auto 1fr; padding: calc(var(--u) * 6) calc(var(--u) * 4) 0; }
+  .brand { font-size: calc(var(--u) * 19); } h1 { font-size: calc(var(--u) * 52); margin-top: 0; }
+  .say { font-size: 14px; justify-self: start; margin: calc(var(--u) * 2) 0 0; } [data-hold] .say { margin-bottom: 0; } .b1 { display: none; }
+  .view { font-size: calc(var(--u) * 20); --in: calc(var(--u) * 13); } .view a { padding-block: calc(var(--u) * 10); }
+  .kind:nth-child(n) { width: auto; grid-column: 1; margin: calc(var(--u) * 5) 0 0 var(--over); } .kind:nth-child(1) { grid-row: 2; } .kind:nth-child(2) { grid-row: 3; } .kind:nth-child(3) { grid-row: 4; } .kind:nth-child(4) { grid-row: 5; }
+  .lists, [data-view=photo] .lists { grid-auto-flow: row; grid-template-columns: calc(var(--u) * 183) auto; letter-spacing: -.012em; justify-content: start; column-gap: 0; } .lists ul { display: contents; }
+  .tool { --out: calc(var(--u) * 8); }
+  li { order: 7; } .l0 li:nth-child(1) { order: 1; } .l0 li:nth-child(2) { order: 2; } .l1 li:nth-child(2) { order: 3; } .l0 li:nth-child(3) { order: 4; } .l1 li:nth-child(3) { order: 5; } .l0 li:nth-child(4) { order: 6; }
+  /* the shell stands beside the first cake, small: on the first screen. A question takes its place */
+  .put { grid-area: 2 / 1; align-self: start; justify-self: end; flex-direction: row; text-align: right; gap: calc(var(--u) * 8); margin: calc(var(--u) * -1) calc(var(--u) * 1) 0 0; scroll-margin-bottom: calc(24px + env(safe-area-inset-bottom)); } .pan { width: calc(var(--u) * 106); } .pan-t { font-size: calc(var(--u) * 19); } .note strong { font-size: calc(var(--u) * 19); }
+  [data-state=ask] .put { display: none; } [data-state=sorry] .note { width: calc(var(--u) * 150); font-size: 14px; line-height: 1.3; } [data-state=sorry] .note strong { font-size: calc(var(--u) * 18); }
+  .foot { grid-area: 6 / 1; justify-self: start; text-align: left; margin: calc(var(--u) * 14) 0 0 calc(var(--u) * 4); }
+  [data-hold] .own { display: block; } [data-hold] .ask { display: none; }
+  .asked { display: block; position: absolute; left: calc(var(--s) * 208 + var(--u) * 14); top: calc(var(--u) * 5); color: var(--ink); font-size: 15px; line-height: 1.5; white-space: nowrap; } .asked strong { display: block; font: 400 calc(var(--u) * min(26, 240 / (var(--len, 5) * .8 + 6)))/1.2 'ZY Num', var(--head); letter-spacing: -.03em; } .asked .why { margin-right: 1em; }
+  [data-view=photo] { --s: calc(var(--u) * .6); --cake: 172; --row: calc(var(--u) * 92); --name: calc(var(--u) * 43); --fact: max(15px, var(--u) * 15); --near: calc(var(--u) * 3); --pad: calc(var(--u) * 18); }
+  [data-view=photo] .l1 li, [data-view=photo] .l1 li:nth-child(n) { order: 0; }
+  [data-view=photo] .k-photo { grid-area: 2 / 1; justify-self: stretch; }
+  [data-view=photo] .put { grid-area: 3 / 1; flex-direction: column-reverse; gap: calc(var(--u) * 6); margin: calc(var(--u) * 52) 0 0; justify-self: center; text-align: center; } [data-view=photo] .pan { width: calc(var(--u) * 214); } [data-view=photo] .pan-t { font-size: calc(var(--u) * 37); } [data-view=photo] .note strong { font-size: calc(var(--u) * 20); }
+  [data-view=photo] .foot { grid-area: 4 / 1; justify-self: center; text-align: center; margin: calc(var(--u) * 16) 0 0; }
+  [data-view=photo][data-state=ask] .foot { margin-top: calc(var(--u) * 48); }          /* (no shell between it and the filling then) */
+  .asked { right: 0; white-space: normal; } .asked strong, .asked .why, .asked button { white-space: nowrap; } .asked .why, .asked button { display: inline-block; } .asked button + button { margin-left: .6em; }
+  [data-view=photo] .asked { left: calc(var(--s) * 208 + var(--u) * 8); } [data-view=photo] .asked strong { font-size: calc(var(--u) * min(24, 214 / (var(--len, 5) * .8 + 6))); }
+  [data-hold] .kind:not(.mine) h2, [data-hold] .kind:has(.l0 li:first-child .no) h2 { height: calc(var(--s) * 176); }
 }
+/* a phone lying down: the title in one line, the bodies beside each other */
+@media (max-height: 500px) and (min-width: 640px) and (max-width: 1100px) {
+  :root { --u: min(100vw / 844, 1.15px * var(--k)); --s: calc(var(--u) * .46); --cake: 172; --row: max(44px, var(--u) * 64); --name: calc(var(--u) * 33); --fact: max(14px, var(--u) * 14); --small: max(14px, var(--u) * 13.5); --near: 1px; --pad: calc(var(--u) * 13); }
+  .page { max-width: none; padding: 0 calc(var(--u) * 14); }
+  .me { grid-template: 'h1 say view' auto / auto auto 1fr; align-items: center; column-gap: calc(var(--u) * 22); padding: calc(var(--u) * 6) 0 0; }
+  .brand { display: none; } h1 { font-size: calc(var(--u) * 40); margin: 0; } .say { font-size: 14px; line-height: 1.35; margin: 0; } .b1 { display: none; } .w { width: 1.3em; height: 1.3em; margin: -.3em .03em; }
+  .t-down { display: none !important; } [data-hold] .say { margin: 0; }
+  .ask br { display: none; } .ask strong, [data-state=ask] .ask strong:nth-child(n) { font-size: calc(var(--u) * 24); margin: 0; } .ask .why { margin-right: 1em; } .ask { width: auto; } .ask button { display: inline; }
+  .view { font-size: max(16px, var(--u) * 19); --in: calc(var(--u) * 13); } .view a { padding-block: calc(var(--u) * 10); }
+  .kind { margin-top: calc(var(--u) * 6); } .lists { column-gap: calc(var(--u) * 16); }
+  .tool { --out: calc(var(--u) * 7); } .fact { line-height: 1.2; }
+  .put { gap: calc(var(--u) * 12); margin-bottom: calc(var(--u) * -62); } .pan { width: calc(var(--u) * 146); } .pan-t { font-size: calc(var(--u) * 24); } .note strong { font-size: max(16px, var(--u) * 19); }
+  .foot { margin: calc(var(--u) * 72) 0 calc(var(--u) * 12); }
+  [data-view=photo] { --s: calc(var(--u) * .56); --row: calc(var(--u) * 80); --name: calc(var(--u) * 46); --fact: 15px; --pad: calc(var(--u) * 22); }
+  [data-view=photo] .lists { column-gap: calc(var(--u) * 90); } [data-view=photo] .put { margin-bottom: calc(var(--u) * -6); flex-direction: column-reverse; gap: calc(var(--u) * 6); } [data-view=photo] .foot { margin-top: calc(var(--u) * 22); }
+}
+@media (max-height: 500px) and (min-width: 640px) and (max-width: 1100px) { :root:has(.kind:nth-child(4)) { --pad: calc(var(--u) * 8); --kinds: 4; } .page:has(.kind:nth-child(4)) { padding: 0 calc(var(--u) * 10); } .page:has(.kind:nth-child(4)) .lists { column-gap: calc(var(--u) * 6); } }
+@media (max-height: 500px) and (min-width: 640px) and (max-width: 760px) { :root:not([data-view=photo]) { --pad: calc(var(--u) * 9); } :root:not([data-view=photo]) .lists { column-gap: calc(var(--u) * 7); } .tool { letter-spacing: -.02em; } }
+@media (max-height: 500px) and (min-width: 640px) and (max-width: 662px) { .fact .d-wide { display: none; } .me { column-gap: calc(var(--u) * 12); } h1 { font-size: calc(var(--u) * 37); } }
+
+/* a finger needs 44 px */
+@media (pointer: coarse) { .view a { min-width: 44px; min-height: 44px; } }
+/* the smallest windows and phones: the same words, a little closer, two of them shorter */
+@media (min-aspect-ratio: 881/1000) and (min-width: 900px) and (max-width: 1000px) { :root:not([data-view=photo]) { --fact: 14.5px; } }
+@media (max-width: 743px), (min-width: 1200px) and (max-width: 1270px) { .fact .v-all { display: none; } }
+@media (min-width: 1200px) and (max-width: 1270px) { h1 { font-size: calc(var(--u) * 78); } }
+@media (max-width: 359px) { .d-wide { display: none; } .asked { font-size: 14px; } .asked .why { margin-right: .5em; } .b1 { display: inline; } [data-view=photo] { --fact: 14px; } .fact { letter-spacing: -.05em; } }
+@media (max-width: 389px) { [data-view=photo] { --fact: 14px; } [data-view=photo] .lists { grid-template-columns: calc(var(--u) * 187) auto; } }
+/* a narrow window on a computer: all tools, two to a line */
+@media (max-width: 669px) and (min-height: 501px), (max-width: 639px) { html:not([data-phone]) .d-wide, html:not([data-phone]) .d-desk { display: none; } html:not([data-phone])[data-view=photo] .l1 li:nth-child(2) { order: -1; } }
+
+@media (max-width: 311px) { .lists, [data-view=photo] .lists { grid-template-columns: 100%; } }
+
+@media (pointer: coarse) { .h-key { display: none; } .h-touch { display: inline; } }
+[data-phone] .desk, [data-phone] .d-desk, [data-phone] .foot span:nth-child(n+3), html:not(.js) .pan, html:not(.js) .note .d-desk { display: none; }
+/* chosen colours of the visitor's own: which view one is in still shows. On paper: the names, without the fillings */
+@media (forced-colors: active) { .view a[aria-current] { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
+@media print { .filling, .spot, .put, .view { display: none !important; } .kind { color: var(--ink) !important; } }
+@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) { html:not(.js) .desk, html:not(.js) .d-desk { display: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

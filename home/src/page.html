@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Made by home/src/build.py (the words and tools are in its table, the drawings in cakes.py): edit there, not here. -->
+<html lang="zh-Hant-TW" data-view="all">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="only light">
+<meta name="theme-color" content="#b5e4cf">
+<title>ZhuyuanTools・小小ㄉ工具箱</title>
+<meta name="description" content="專門針對自己造出一個比較好用的輪子出來owo，希望對你也有一點幫助。影片、照片能壓縮、轉檔，PDF 能壓縮、拆分、加浮水印，檔案不會上傳。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ZhuyuanTools">
+<meta property="og:locale" content="zh_TW">
+<meta property="og:title" content="ZhuyuanTools・小小ㄉ工具箱">
+<meta property="og:description" content="專門針對自己造出一個比較好用的輪子出來owo，希望對你也有一點幫助。影片、照片能壓縮、轉檔，PDF 能壓縮、拆分、加浮水印，檔案不會上傳。">
+<meta property="og:url" content="https://tools.zhuyuan.tw/">
+<meta property="og:image" content="https://tools.zhuyuan.tw/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/touch.png">
+{{PRELOAD}}
+<link rel="stylesheet" href="assets/home.css">
+<script src="../shared/tools.js"></script>
+<script>
+  // before anything is drawn: which view (/photo is 拍攝, everything else 全部) and whether this is a phone (no desk tools)
+  (function () {
+    var d = document.documentElement;
+    d.dataset.view = location.pathname === '/photo' ? 'photo' : 'all';
+    d.classList.add('js');
+    try { if (window.ZT && matchMedia(ZT.PHONE).matches) d.setAttribute('data-phone', ''); } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="me">
+    <p class="brand">ZhuyuanTools</p>
+    <h1><span class="vh"><span class="v-all">小小</span><span class="v-photo">拍攝</span>ㄉ工具箱</span><span aria-hidden="true"><span class="v-all"><i class="first">小</i>小</span><span class="v-photo"><i class="pai">拍</i>攝</span><span class="wheel">{{MARK}}</span><br><span class="box">工具箱</span></span></h1>
+    <div class="say"><p class="own">專門針對自己造出一個<br class="b1">比較好用的<i class="w">輪</i><i class="w">子</i>出來owo，<br>希望對你也有一點幫助</p><p class="ask" id="ask"></p></div>
+    <nav class="view" aria-label="顯示哪些工具"><a href="/" data-to="all" aria-current="page">全部</a><a href="/photo" data-to="photo">拍攝</a></nav>
+  </header>
+  <main class="stall">
+{{GROUPS}}  </main>
+  <div class="put">
+    <p class="note"><span class="fine"><strong><span class="v-all">檔案</span><span class="v-photo">照片</span>不會上傳</strong><span class="d-desk t-pick">直接拖進來也行</span><button type="button" class="t-down" id="drop">先不用</button></span><span id="sorry"></span></p>
+    <button type="button" class="pan" id="choose">{{SHELL}}<span class="pan-t"><span class="t-pick">選擇<span class="v-all">檔案</span><span class="v-photo">照片</span></span><span class="t-drop">放這裡</span><span class="t-other">換一個</span></span></button>
+  </div>
+  <footer class="foot"><span>只記錄處理的數量，</span><span>不記錄檔名或內容</span><span>建議使用最新版</span><span>Chrome 或 Edge</span></footer>
+</div>
+<input type="file" id="pick" class="vh file" multiple tabindex="-1" aria-hidden="true">
+<div class="sweep" id="sweep" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+<div class="toast" id="toast" hidden></div>
+<p class="vh file" id="live" role="status"></p>
+<script>
+  // 「新」 after a tool's name for its first three weeks: in the page before the filling is drawn, so nothing moves
+  (function () {
+    if (!window.ZT) return;
+    var now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    ZT.TOOLS.forEach(function (t) {
+      if (!t.added) return;
+      var d = t.added.split('-').map(Number);
+      if ((today - Date.UTC(d[0], d[1] - 1, d[2])) / 864e5 >= ZT.NEW_DAYS) return;
+      [].forEach.call(document.querySelectorAll('a.tool[data-tool=' + t.id + ']'), function (a) {
+        var mark = document.createElement('i'); mark.className = 'new'; mark.setAttribute('aria-hidden', 'true'); a.querySelector('b').appendChild(mark);
+        a.setAttribute('aria-label', a.getAttribute('aria-label').replace('，', '（新工具），'));
+      });
+    });
+  })();
+</script>
+<script src="/shared/handoff.js"></script>
+<script src="assets/filling.js"></script>
+<script src="assets/home.js"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 /* ZhuyuanLoveRename — a folder of photos renamed in the browser. Three steps like the other tools: 1 a folder (or some
    files) in → 2 the new name, with every file's before and after → 3 renamed in place (Chrome, Edge), or a ZIP of
    renamed copies. Shell, header, step bar, cards, controls, hero and drop area come from croptools/assets/app.css
-   (keep them in step); lime theme, the video tool's neighbour on the home page. Desktop: one screen, only the list
+   (keep them in step); lime theme. Desktop: one screen, only the list
    scrolls. Phone (≤ 640px): edge-to-edge, "‹ 上一步" up top, one action below. */
 :root {
   --bg: #f7f9f1;

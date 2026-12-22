@@ -37,6 +37,7 @@
    totals go next to it, stats-days.json). */
 'use strict';
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const flickr = require('./flickr');
@@ -212,20 +213,24 @@ function versioned(html, pageDir) {
     let st;
     try { const f = fileFor(u, pageDir); st = f && fs.statSync(f); } catch { return m; }
     return st ? `${a}${u}?v=${Math.round(st.mtimeMs).toString(36)}${b}` : m;
+  // (the preview picture of a shared link too: LINE and Facebook keep one address's picture for good)
+  }).replace(/(<meta property="og:image" content="https:\/\/tools\.zhuyuan\.tw)(\/assets\/[\w-]+\.png)"/, (m, a, u) => {
+    try { return `${a}${u}?v=${Math.round(fs.statSync(path.join(ROOT, 'home', u)).mtimeMs).toString(36)}"`; } catch { return m; }
   });
 }
 
 // the home page's 拍攝 view (its photo groups), shared as a link: its own title, words and picture
-const PHOTO_DESC = `拍完照，剩下的交給這裡：${ZT.TOOLS.filter((t) => t.photo).map((t) => t.name).join('、')}。照片只在你的電腦裡處理，不會上傳。`;
+const PHOTO_DESC = '拍完照，剩下的交給這裡：改檔名、看參數、壓縮、轉檔，用電腦還能挑照片。照片只在你的瀏覽器裡處理，不會上傳。';
 const photoSide = (html) => html
-  .replace(/(<html\b[^>]*\bdata-world=")all"/, '$1photo"')   // (right without JS too)
-  .replace(/<title>[^<]*<\/title>/, '<title>ZhuyuanTools・拍攝</title>')
-  .replace(/(<meta property="og:title" content=")[^"]*/, '$1ZhuyuanTools・拍攝')
+  .replace(/(<html\b[^>]*\bdata-view=")all"/, '$1photo"')   // (right without JS too)
+  .replace(' data-to="all" aria-current="page"', ' data-to="all"').replace(' data-to="photo"', ' data-to="photo" aria-current="page"')
+  .replace(/<title>[^<]*<\/title>/, '<title>ZhuyuanTools・拍攝ㄉ工具箱</title>')
+  .replace(/(<meta property="og:title" content=")[^"]*/, '$1ZhuyuanTools・拍攝ㄉ工具箱')
   .replace(/(<meta (?:name="description"|property="og:description") content=")[^"]*/g, `$1${PHOTO_DESC}`)
   .replace(/(<meta property="og:url" content=")[^"]*/, '$1https://tools.zhuyuan.tw/photo')
   .replace(/(<meta property="og:image" content=")[^"]*/, '$1https://tools.zhuyuan.tw/assets/og-photo.png');
 
-// At start-up: every tool in shared/tools.js has its route, its counter fields and its icon on the home page (a
+// At start-up: every tool in shared/tools.js has its route, its counter fields and its place on the home page (a
 // forgotten one is only a warning — the site still runs).
 function checkTools() {
   let home = '';
@@ -235,14 +240,11 @@ function checkTools() {
     if (!FIELDS[t.id]) console.warn(`tools.js: ${t.id} has no FIELDS entry`);
     if (t.id !== 'download' && !DAY_FILES[t.id]) console.warn(`tools.js: ${t.id} has no DAY_FILES entry, so it never counts`);   // (影音下載 is counted here, not by its page)
     if (!ZT.GROUPS.some((g) => g.id === t.group)) console.warn(`tools.js: ${t.id} has an unknown group ${t.group}`);
-    if (!home.includes(`href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} has no icon on the home page`);
+    const cls = [t.photo && 'ph', t.desk && 'desk'].filter(Boolean).join(' '), cake = (home.split(`data-kind="${t.group}"`)[1] || '').split('</section>')[0];
+    if (!cake.includes(`<li${cls ? ` class="${cls}"` : ''}><a class="tool" href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} is not on the home page as it says here (its line in home/src/build.py, then run that)`);
   }
-  for (const g of ZT.GROUPS) {   // how many places each group takes (in 拍攝; how many of them not on phones)
-    const mine = ZT.TOOLS.filter((t) => t.group === g.id), n = (f) => mine.filter(f).length;
-    const want = `data-group="${g.id}" style="--n:${mine.length};--photo:${n((t) => t.photo)};--desk:${n((t) => t.desk)}"`;
-    if (!home.includes(want)) console.warn(`home/index.html: the group should be ${want}`);
-  }
-  if (ZT.TOOLS.length > 14 && !/<html\b[^>]*\bdata-rows="3"/.test(home)) console.warn('home/index.html: more than 14 tools need <html data-rows="3">');
+  for (const [, at, id] of home.matchAll(/<a class="tool" href="([^"#]+)[^>]*? data-tool="(\w+)"/g)) if (!ZT.byId[id] || ZT.byId[id].path !== at) console.warn(`tools.js: the home page has ${id} at ${at}, tools.js hasn't (its line in home/src/build.py, then run that)`);
+  for (const g of ZT.GROUPS) if (!home.includes(`data-kind="${g.id}"`)) console.warn(`tools.js: no cake for ${g.id} on the home page (home/src/build.py)`);
 }
 
 // ---------- 照片挑選's demo photos ----------
@@ -370,7 +372,10 @@ function serveFile(req, res, file, base, immutable, edit) {
         if (base) html = html.replace(/<head>/i, `<head>\n<base href="${base}">`);
         if (edit) html = edit(html);
         const out = Buffer.from(versioned(html, path.dirname(file)));
-        res.writeHead(200, { ...head, 'Content-Length': out.length });
+        // (asked for again and still the same: nothing is sent. Cloudflare adds a W/ to the mark when it packs the page)
+        const tag = crypto.createHash('sha256').update(out).digest('base64url').slice(0, 20);
+        if (String(req.headers['if-none-match'] || '').includes(tag)) { res.writeHead(304, { ...HEADERS, ETag: `"${tag}"`, 'Cache-Control': head['Cache-Control'] }); return res.end(); }
+        res.writeHead(200, { ...head, ETag: `"${tag}"`, 'Content-Length': out.length });
         res.end(req.method === 'HEAD' ? undefined : out);
       });
     }
@@ -387,6 +392,7 @@ function route(req, res, url) {
   for (const [re, to] of LEGACY) if (re.test(p)) return redirect(res, to);
   // the home page's 拍攝 side has its own address
   if (p === '/photo') return serveFile(req, res, path.join(ROOT, 'home', 'index.html'), null, false, photoSide);
+  if (/^\/+src(\/|$)/.test(path.posix.normalize(p))) return send(res, 404, 'not found', 'text/plain');   // (home/src: what the page is made from)
   // 照片挑選's second window, and its demo
   if (p === '/pick/second') return serveFile(req, res, path.join(ROOT, 'picktools', 'second.html'), '/pick/');
   if (routeDemo(req, res, p)) return;
