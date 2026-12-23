@@ -6,7 +6,6 @@
    asset paths keep working both here and when the folder is opened straight from disk.
    Counters keep only totals (files, seconds/pages, bytes saved) per tool — never file content:
      GET  /api/stats                → { video: {...}, pdf: {...} }   (home page)
-     POST /api/look                 ← { look, how, what }   (which of the home page's two looks gets people to a tool)
      GET  /video/api/stats          → video totals
      POST /video/api/stats/processed ← { files, seconds, savedBytes }
      GET  /pdf/api/stats            → pdf totals   (the shape the PDF tool already expects)
@@ -123,7 +122,7 @@ function save() {
     saveTimer = null;
     try {
       fs.mkdirSync(path.dirname(STATS_FILE), { recursive: true });
-      for (const [f, d] of [[STATS_FILE, stats], [DAYS_FILE, days], [LOOKS_FILE, looks]]) { fs.writeFileSync(`${f}.tmp`, JSON.stringify(d)); fs.renameSync(`${f}.tmp`, f); }
+      for (const [f, d] of [[STATS_FILE, stats], [DAYS_FILE, days]]) { fs.writeFileSync(`${f}.tmp`, JSON.stringify(d)); fs.renameSync(`${f}.tmp`, f); }
     } catch (e) { console.warn(`stats: not saved (${e.message})`); }
   }, 500);
 }
@@ -169,25 +168,6 @@ function count(req, tool, d) {
   add(tool, Object.fromEntries(FIELDS[tool].map((f) => [f, f === 'files' ? files : Math.floor(Math.min(num(f) * (files / asked), PER_FILE[f] * files))])));
 }
 
-// The home page has two looks, a toolbox (box) and three things on a table (duck); a first visit gets one of them by chance.
-// How often each was opened and how often a tool was opened from it, soon (10 s) or later, with a file or without; first: a
-// first visit, flip: F5 changed the look, back: later visits. Numbers only, no visitor, no address, no file:
-// { since, box: { first: { open, go, quick, file }, … }, duck: … } — `node server/looks.js` shows them side by side.
-const LOOKS_FILE = STATS_FILE.replace(/(\.json)?$/, '-looks.json');
-let looks = {};
-try { looks = JSON.parse(fs.readFileSync(LOOKS_FILE, 'utf8')) || {}; } catch {}
-function countLook(req, d) {
-  if (!d || !ownPage(req) || !['box', 'duck'].includes(d.look) || !['first', 'flip', 'back'].includes(d.how) || !['open', 'go'].includes(d.what)) return;
-  const day = dayNow(), id = `look ${download.visitor(req).key}`, had = seen.get(id) || 0, all = seen.get('looks') || 0;
-  if (had >= 100 || all >= 5000) return;   // (more than anyone, or everyone, does in a day)
-  seen.set(id, had + 1); seen.set('looks', all + 1);
-  looks.since = looks.since || today;
-  const look = (looks[d.look] = looks[d.look] || {}), n = (look[d.how] = look[d.how] || { open: 0, go: 0, quick: 0, file: 0 });
-  const sums = (day.looks = day.looks || {});   // (and in the day's own sums, so that an odd jump can be found and taken back)
-  for (const x of [d.what, ...(d.what === 'go' ? ['quick', 'file'].filter((k) => d[k] === true) : [])]) { n[x]++; const k = `${d.look} ${d.how} ${x}`; sums[k] = (sums[k] || 0) + 1; }
-  save();
-}
-
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' };
 function send(res, code, body, type = 'application/json; charset=utf-8') {
   res.writeHead(code, { ...HEADERS, 'Content-Type': type, 'Cache-Control': 'no-store' });
@@ -211,12 +191,6 @@ function handleApi(req, res, url) {
       });
       return true;
     }
-  }
-  if (url === '/api/look' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 512) req.destroy(); });
-    req.on('end', () => { try { countLook(req, JSON.parse(body)); } catch {} send(res, 204, ''); });
-    return true;
   }
   // the PDF tool's ad counters: accepted and ignored here
   if (url === '/pdf/api/ads/event' && req.method === 'POST') return send(res, 204, ''), true;
@@ -267,7 +241,7 @@ function checkTools() {
     if (t.id !== 'download' && !DAY_FILES[t.id]) console.warn(`tools.js: ${t.id} has no DAY_FILES entry, so it never counts`);   // (影音下載 is counted here, not by its page)
     if (!ZT.GROUPS.some((g) => g.id === t.group)) console.warn(`tools.js: ${t.id} has an unknown group ${t.group}`);
     const cls = [t.photo && 'ph', t.desk && 'desk'].filter(Boolean).join(' '), kind = (home.split(`data-kind="${t.group}"`)[1] || '').split('</section>')[0];
-    if (!kind.includes(`<li${cls ? ` class="${cls}"` : ''}><a class="tool" href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} is not on the home page as it says here (its line in home/src/build.py, then run that)`);
+    if (!kind.replace(/ data-first="[^"]*"/, '').includes(`<li${cls ? ` class="${cls}"` : ''}><a class="tool" href="${t.path}" data-local="${t.local}" data-tool="${t.id}"`)) console.warn(`tools.js: ${t.id} is not on the home page as it says here (its line in home/src/build.py, then run that)`);
   }
   for (const [, at, id] of home.matchAll(/<a class="tool" href="([^"#]+)[^>]*? data-tool="(\w+)"/g)) if (!ZT.byId[id] || ZT.byId[id].path !== at) console.warn(`tools.js: the home page has ${id} at ${at}, tools.js hasn't (its line in home/src/build.py, then run that)`);
   for (const g of ZT.GROUPS) if (!home.includes(`data-kind="${g.id}"`)) console.warn(`tools.js: no ${g.id} on the home page (home/src/build.py)`);

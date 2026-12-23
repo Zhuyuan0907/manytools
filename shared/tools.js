@@ -1,4 +1,4 @@
-/* ZhuyuanTools: every tool once, in the home page's order — read by the home page (home.js), each tool page's 其他工具
+/* ZhuyuanTools: every tool once, each group in the home page's order — read by the home page (home.js), each tool page's 其他工具
    line (tools-nav.js) and the server (its start-up checks). Works as a plain script
    (window.ZT) and as a Node module.
    A new tool: its folder (its page loads /shared/tools.js before /shared/tools-nav.js), an entry here, its line in the table of
@@ -20,11 +20,11 @@
     { id: 'maimai', name: 'maimai 剪輯', group: 'video', path: '/maimai', local: '../maimaitools/index.html', takes: ['video'], own: true, added: '2026-12-06' },
     { id: 'image', name: '圖片壓縮', group: 'photo', path: '/image', local: '../imagetools/index.html', takes: ['image'], photo: true },
     { id: 'format', name: '圖片轉檔', group: 'photo', path: '/format', local: '../formattools/index.html', takes: ['image'], photo: true, added: '2026-11-13' },
-    { id: 'crop', name: '頭貼裁切', group: 'photo', path: '/crop', local: '../croptools/index.html', takes: ['image'] },
-    { id: 'avatar', name: 'Gravatar 頭貼查詢', group: 'photo', path: '/avatar', local: '../avatartools/index.html', takes: [] },
     { id: 'pick', name: '照片挑選', group: 'photo', path: '/pick', local: '../picktools/index.html', takes: ['image', 'zip'], photo: true, desk: true, added: '2026-10-28' },
     { id: 'rename', name: '照片改名稱', group: 'photo', path: '/rename', local: '../renametools/index.html', takes: ['image', 'raw', 'video', 'other'], photo: true, added: '2026-10-28' },
     { id: 'exif', name: '照片參數查看', group: 'photo', path: '/exif', local: '../exiftools/index.html', takes: ['image', 'raw'], photo: true },
+    { id: 'crop', name: '頭貼裁切', group: 'photo', path: '/crop', local: '../croptools/index.html', takes: ['image'] },
+    { id: 'avatar', name: 'Gravatar 頭貼查詢', group: 'photo', path: '/avatar', local: '../avatartools/index.html', takes: [] },
     { id: 'pdf', name: 'PDF 壓縮・拆分', group: 'pdf', path: '/pdf', local: '../pdftools/local/index.html', takes: ['pdf'] },
     { id: 'watermark', name: 'PDF 浮水印', group: 'pdf', path: '/watermark', local: '../watermarktools/index.html', takes: ['pdf'] },
   ];

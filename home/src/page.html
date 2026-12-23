@@ -1,11 +1,11 @@
 <!doctype html>
-<!-- Made by home/src/build.py (the words and tools are in its table, the drawings in box.mjs and duck.py): edit there, not here. -->
-<html lang="zh-Hant-TW" data-view="all" data-look="box">
+<!-- Made by home/src/build.py (the words and tools are in its table, the pictures in tiles.py): edit there, not here. -->
+<html lang="zh-Hant-TW" data-view="all">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="only light">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#eaf3fb">
 <title>ZhuyuanTools・小小ㄉ工具箱</title>
 <meta name="description" content="專門針對自己造出一個比較好用的輪子出來owo，希望對你也有一點幫助。影片、照片能壓縮、轉檔，PDF 能壓縮、拆分、加浮水印，檔案不會上傳。">
 <meta property="og:type" content="website">
@@ -24,65 +24,59 @@
 <script src="../shared/tools.js"></script>
 <link rel="stylesheet" href="assets/home.css">
 <script>
-  // before anything is drawn: which view (/photo is 拍攝, everything else 全部), whether this is a phone (no desk tools), and
-  // which of the page's two looks: box (assets/box.css, a toolbox) or duck (assets/duck.css, three things on a table).
-  // A first visit gets one of them by chance; it stays, also on later visits, until the page is loaded again (F5): that
-  // changes to the other one, and back. /?box and /?duck show the one that is named. (how: for the counts, see home.js)
+  // before anything is drawn: which view (/photo is 拍攝, everything else 全部), and whether this is a phone (no desk tools)
   (function () {
-    var d = document.documentElement, OTHER = { box: 'duck', duck: 'box' }, look = '', how = 'back', asked = /^\?(box|duck)\b/.exec(location.search), nav;
+    var d = document.documentElement;
     d.dataset.view = location.pathname === '/photo' ? 'photo' : 'all';
     d.classList.add('js');
     try { if (window.ZT && matchMedia(ZT.PHONE).matches) d.setAttribute('data-phone', ''); } catch (e) {}
-    try { look = localStorage.getItem('zt-look') || ''; } catch (e) {}
-    try { nav = performance.getEntriesByType('navigation')[0]; nav = nav ? nav.type === 'reload' : performance.navigation.type === 1; } catch (e) {}
-    if (asked) {
-      look = asked[1]; how = 'asked';
-      try { history.replaceState(history.state, '', location.pathname + location.hash); } catch (e) {}   // (so that F5 changes it here too)
-    } else if (!OTHER.hasOwnProperty(look)) { look = Math.random() < .5 ? 'box' : 'duck'; how = 'first'; }
-    else if (nav && !document.wasDiscarded) { look = OTHER[look]; how = 'flip'; try { if (history.state && history.state.open) d.dataset.extra = ''; history.replaceState(null, ''); } catch (e) {} }   // (a tab the browser had put away comes back as it was)
-    try { localStorage.setItem('zt-look', look); } catch (e) {}
-    d.dataset.look = look; d.dataset.how = how;
-    if (look === 'duck') { document.write('<link rel="stylesheet" href="assets/duck.css">'); document.querySelector('meta[name=theme-color]').content = '#ffd84a'; }
-    else document.write('<link rel="stylesheet" href="assets/box.css">');
+    try { localStorage.removeItem('zt-look'); } catch (e) {}   // (which of two looks a visitor had, 2026-12-23 only)
   })();
 </script>
-<noscript><link rel="stylesheet" href="assets/box.css"></noscript>
 </head>
 <body>
-<svg class="sheet" width="0" height="0" aria-hidden="true"><defs>
-{{SYMBOLS}}
-</defs></svg>
+<svg class="sheet" width="0" height="0" aria-hidden="true"><defs>{{DEFS}}</defs></svg>
 <div class="page">
   <header class="top">
-    <p class="brand">ZhuyuanTools</p>
+    <p class="brand"><img src="assets/logo.svg" alt="" width="36" height="36">ZhuyuanTools</p>
     <nav class="view" aria-label="顯示哪些工具"><a href="/" data-to="all" aria-current="page">全部</a><a href="/photo" data-to="photo">拍攝</a></nav>
   </header>
-  <main class="box">
-    <svg class="handle" viewBox="0 0 280 66" aria-hidden="true"><path d="M22 66V30A18 18 0 0 1 40 12H240A18 18 0 0 1 258 30V66" fill="none" stroke="#1d2a44" stroke-width="24"/></svg>
-    <div class="lid">
+  <main>
+    <div class="lead">
       <h1><span class="v-all">小小</span><span class="v-photo">拍攝</span><span class="de">ㄉ</span>工具箱</h1>
       <div class="ask" id="ask"></div>
       <div class="put">
-        <button type="button" class="choose" id="choose"><span class="t-pick">選擇檔案</span><span class="t-hold">放開就好</span><span class="t-other">換檔案</span></button>
-        <p class="note"><span class="drag">拖進來也行</span><span>檔案不會上傳</span></p>
+        <p class="note"><span>檔案不會上傳</span><span class="drag">，直接拖進來或</span></p>
         <p class="sorry" id="sorry"></p>
+        <button type="button" class="choose" id="choose"><span class="t-pick">選擇檔案</span><span class="t-other">換檔案</span></button>
         <button type="button" class="t-down" id="drop">先不用</button>
       </div>
     </div>
-    <div class="trays" id="trays">
+    <div class="trays">
 {{KINDS}}    </div>
   </main>
-  <footer class="foot"><p class="own"><span>專門針對自己造出一個</span><span>比較好用的輪子出來owo，</span><span>希望對你也有一點幫助</span></p><p class="facts"><span>只記錄使用次數，不記錄檔名或內容</span><span class="use">建議使用最新版 Chrome 或 Edge</span></p></footer>
+  <footer class="foot"><span>只記錄處理的數量，不記錄檔名或內容</span><span>建議使用最新版 Chrome 或 Edge</span></footer>
+  <div class="ground" aria-hidden="true"><svg class="hill" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 62C180 20 330 26 520 58S900 96 1090 52S1360 30 1440 44V120H0Z" fill="#d6eadf"/><path d="M0 60C70 34 170 30 260 52S520 104 760 96S1200 62 1440 86V120H0Z" fill="#bfe0c1"/></svg><svg class="duck" viewBox="0 0 100 100"><use href="#duck"/></svg></div>
 </div>
 <input type="file" id="pick" class="vh file" multiple tabindex="-1" aria-hidden="true">
 <div class="sweep" id="sweep" aria-hidden="true" hidden><i></i><i></i><i></i></div>
 <div class="toast" id="toast" hidden></div>
 <p class="vh file" id="live" role="status"></p>
 <script>
-  // before the page is drawn, so nothing moves: 拍攝 with the duck is open, and 「新」 stands by a tool for its first three weeks
+  // before the page is drawn, so nothing moves: the tools in the order they are seen in (for the Tab key and a screen reader
+  // too), and 「新」 on a tool for its first three weeks
   (function () {
-    var d = document.documentElement;
-    if (d.dataset.look === 'duck' && d.dataset.view === 'photo') { d.dataset.open = 'photo'; document.querySelector('.k-photo').classList.add('open'); }   // (as home.js has it)
+    var d = document.documentElement, pdf = document.querySelector('.k-pdf'), photo = document.querySelector('.k-photo'), ul = photo.querySelector('ul'), all = [].slice.call(ul.children);
+    var id = function (li) { return li.querySelector('a').dataset.tool; }, SHOOT = ['pick', 'rename', 'exif', 'image', 'format'];   // (拍攝 goes in the order of the work)
+    var late = matchMedia('(max-aspect-ratio: 1/1), (max-width: 1000px) and (max-aspect-ratio: 5/4), (max-width: 640px)');   // (home.css: five or three across, PDF comes last)
+    window.homeOrder = function () {
+      var at = document.activeElement, last = late.matches && !d.hasAttribute('data-phone');
+      if (last && photo.nextElementSibling !== pdf) photo.after(pdf); else if (!last && pdf.nextElementSibling !== photo) photo.before(pdf);
+      var want = d.dataset.view !== 'photo' ? all : all.slice().sort(function (a, b) { a = SHOOT.indexOf(id(a)); b = SHOOT.indexOf(id(b)); return (a < 0 ? 99 : a) - (b < 0 ? 99 : b); });
+      if (want.some(function (li, i) { return ul.children[i] !== li; })) ul.append.apply(ul, want);
+      if (at && at !== document.activeElement && at.focus) at.focus({ preventScroll: true });
+    };
+    homeOrder(); if (late.addEventListener) late.addEventListener('change', homeOrder);
     if (!window.ZT) return;
     var now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     ZT.TOOLS.forEach(function (t) {

@@ -162,7 +162,7 @@
     if (!readable().length && S.step !== 1) goto(1); else render();
   }
   const unreadableText = (it) => (isHeic(it.file)
-    ? '這個瀏覽器看不懂 HEIC，先用「圖片轉檔」轉成 JPG'
+    ? '這個瀏覽器看不懂 HEIC，先用「照片轉檔」轉成 JPG'
     : '看不懂這張圖片，可能檔案壞了或格式不支援');
   function renderStep1() {
     $('#step1').classList.toggle('has-files', items.length > 0);

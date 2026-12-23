@@ -1,48 +1,166 @@
-/* ZhuyuanTools home: what its two looks share. The layout is in box.css (a toolbox) or duck.css (three things on a table); only
-   one of them is loaded, see the first script of the page.
-   html: .js · [data-look=box|duck] · [data-view=all|photo] · [data-phone] · [data-state=hold|ask|sorry] and [data-hold=video|photo|pdf|any]
-   (home.js) · duck only: [data-open=video|photo|pdf]. A tool that doesn't take the file at hand is .no, the likeliest one .best. */
-@font-face { font-family: Name; src: url(/fonts/home/name.87661d57.woff2) format('woff2'); font-display: swap; }
-@font-face { font-family: Text; src: url(/fonts/home/text.672eb462.woff2) format('woff2'); font-display: swap; }
+/* ZhuyuanTools home: every tool a picture of what it does (home/src/tiles.py) and its name, on one grid — 影片 and PDF in the
+   first row, 照片 in the second. Nothing else at rest; what a tool is for shows under its name when it's pointed at (拍攝: always).
+   Every size follows the window: --u is one pixel of the 1440 × 789 drawing, so a computer or a tablet never scrolls; names
+   stay at least 16 px, the rest 14.
+   html: .js · [data-view=all|photo] · [data-phone] · [data-state=hold|ask|sorry] (home.js; [data-hold], the kind of file, is for the tests).
+   A tool that doesn't take the file at hand is .no, the likeliest one .best. */
+@font-face { font-family: Name; src: url(/fonts/home/name.48a464f8.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: Text; src: url(/fonts/home/text.ae2da0a9.woff2) format('woff2'); font-display: swap; }
 :root { --k: 1; --vh: 1vh; --high: calc(var(--vh) * 100 * var(--k));   /* the window's height, more of it when the visitor zooms in (home.js): then the page scrolls down */
-  --name: Name, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; --text: Text, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; }
+  --name: Name, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; --text: Text, 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif;
+  --ink: #1f2733; --soft: #4c5a6b; --sky: #eaf3fb; --sun: #ffd23c;
+  --u: min(100vw / 1440, var(--high) / 789); --cols: 7; --tile: calc(var(--u) * 168); --gap: calc(var(--u) * 22); --row: calc(var(--u) * 40); --label: calc(var(--u) * 40);
+  --fs: max(16px, calc(var(--u) * 19)); --small: max(14px, calc(var(--u) * 14.5)); }
 @supports (height: 1dvh) { :root { --vh: 1dvh; } }
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { font-family: var(--text); font-weight: 400; font-synthesis: none; -webkit-tap-highlight-color: transparent; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--sky); }
+body { font: 400 max(16px, calc(var(--u) * 17))/1.4 var(--text); font-synthesis: none; color: var(--ink); -webkit-tap-highlight-color: transparent; }
 a { color: inherit; text-decoration: none; }
 button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 ul { list-style: none; }
 i { font-style: normal; }
 b, strong, h1, h2 { font-weight: 400; }
-svg { display: block; }
-symbol, .pic svg, .obj { overflow: visible; }
+svg, img { display: block; }
 svg text { font-family: var(--name); }
-.tool, .face { -webkit-user-select: none; user-select: none; }
+.tool { -webkit-user-select: none; user-select: none; }
 .vh, .sheet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .file { position: fixed; left: 0; top: 0; }
-.page { min-height: calc(var(--vh) * 100); }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
 
 /* the words that change */
-.v-photo, [data-view=photo] .v-all, .h-touch, .t-hold, .t-other, .t-down, .ask, .sorry, .toast[hidden], .sweep[hidden] { display: none; }
+.v-photo, [data-view=photo] .v-all, .h-touch, .t-other, .t-down, .ask, .sorry, .toast[hidden], .sweep[hidden] { display: none; }
 [data-view=photo] .v-photo { display: inline; }
-[data-state=hold] .t-pick, [data-state=hold] .t-other, [data-state=ask] .t-pick { display: none; }
-[data-state=hold] .t-hold, [data-state=ask] .t-other { display: inline; }
+[data-state=ask] .t-pick { display: none; }
+[data-state=ask] .t-other { display: inline; }
 [data-state=ask] .t-down { display: block; }
-[data-state=sorry] .note { display: none; }
+[data-state=sorry] .note, [data-state=ask] .note { display: none; }
 [data-state=sorry] .sorry { display: block; }
-.note span, .sorry span { display: block; }
-@media (pointer: coarse) { .h-key { display: none; } .h-touch { display: inline; } .note .drag { display: none; } }
-[data-phone] .desk, html:not(.js) .put { display: none !important; }
+.note span, .sorry span { display: inline-block; }
+@media (pointer: coarse) { .h-key, .note .drag { display: none; } .h-touch { display: inline; } }
+[data-phone] .desk, html:not(.js) .choose, html:not(.js) .note .drag { display: none !important; }
 @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) { html:not(.js) .desk { display: none; } }
 [data-view=photo] .k-video, [data-view=photo] .k-pdf, [data-view=photo] li:not(.ph) { display: none !important; }
 /* a file's name can have any character, and the page's own fonts have only the page's: all of it in the system's, or it's a mix */
 .ask .what.any { font-family: 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans TC', sans-serif; font-weight: 700; font-synthesis: weight; }
 /* (what the page swaps while files are held over it takes no pointer: an element that is gone is never left, see home.js) */
-[data-state=hold] :is(.ask, .note, .choose *) { pointer-events: none; }
+[data-state=hold] .ask { pointer-events: none; }
+
+/* top · the tools · foot, and behind them the hill with the duck */
+.page { position: relative; isolation: isolate; min-height: calc(var(--vh) * 100); display: flex; flex-direction: column; justify-content: space-between; align-items: center; overflow-x: clip; }
+.top, .foot { --side: max(20px, calc((100vw - var(--tile) * var(--cols) - var(--gap) * (var(--cols) - 1)) / 2)); width: 100%; padding: 0 var(--side); display: flex; justify-content: space-between; align-items: center; }
+.top { height: max(60px, calc(var(--u) * 82)); }
+.brand { display: flex; align-items: center; gap: .5em; font: max(17px, calc(var(--u) * 20))/1 var(--name); } .brand img { width: 1.75em; height: 1.75em; }
+.view { display: flex; padding: 4px; border-radius: 99px; background: #d5e3f0; }
+.view a { min-width: 4.4em; padding: .42em .9em; border-radius: 99px; text-align: center; line-height: 1.4; }
+.view a:hover { background: #e4eef8; }
+.view a[aria-current] { background: #fff; font-family: var(--name); }
+.foot { position: relative; z-index: 1; font-size: var(--small); color: var(--soft); padding-bottom: calc(var(--u) * 16); gap: .2em 2em; min-height: calc(var(--u) * 62); align-items: flex-end; flex-wrap: wrap; } .foot span { white-space: nowrap; }
+.ground { position: absolute; z-index: -1; left: 0; right: 0; bottom: 0; height: calc(var(--u) * 96); pointer-events: none; }
+.hill { position: absolute; inset: 0; width: 100%; height: 100%; }
+.duck { position: absolute; left: calc(50% + var(--u) * 445); bottom: 53%; width: calc(var(--u) * 60); height: calc(var(--u) * 60); }   /* (between the last two names) */
+
+/* the title, and one line under it: files */
+.lead { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: calc(var(--u) * 13) calc(var(--u) * 18); min-height: calc(var(--u) * 104); padding: 0 20px; text-align: center; }
+h1, .ask strong { flex: 1 0 100%; font: calc(var(--u) * 50)/1.1 var(--name); letter-spacing: .04em; white-space: nowrap; }
+.de { margin: 0 .03em 0 .06em; }
+.put { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px .55em; color: var(--soft); }
+.sorry { color: var(--ink); } .sorry strong { font-family: var(--name); margin-right: .9em; }
+.choose { font: max(16px, calc(var(--u) * 17.5))/1.3 var(--name); color: #fff; background: var(--ink); border-radius: 99px; padding: .5em 1.15em; white-space: nowrap; }
+@media (hover: hover) { .choose:hover { background: #39465a; } }
+.t-down { color: var(--ink); padding: .4em .7em; text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 2px; white-space: nowrap; }
+
+/* the grid: the three kinds share it, so every tile lines up with the ones above and below */
+.trays { display: grid; grid-template-columns: repeat(var(--cols), var(--tile)); gap: var(--row) var(--gap); align-items: end; justify-content: center; margin-top: calc(var(--u) * 24); padding-bottom: calc(var(--u) * 30); }
+.kind, .tools { display: contents; }
+li { min-width: 0; }
+li[data-first]::before { content: attr(data-first); content: attr(data-first) / ''; display: block; height: var(--label); font: max(18px, calc(var(--u) * 23))/1 var(--name); letter-spacing: .04em; }
+.tool { position: relative; display: flex; flex-direction: column; align-items: center; }
+.pic { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 10.8% / 14.4%; transition: transform .2s cubic-bezier(.2, .9, .3, 1.3), opacity .15s; }
+.n { margin-top: .55em; font: var(--fs)/1.3 var(--text); white-space: nowrap; border-radius: .5em; }
+.fact { position: absolute; top: 100%; font-size: var(--small); color: var(--soft); white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.new { position: absolute; top: calc(var(--tile) * .08); transform: translateY(-100%); right: calc(var(--tile) * -.055); width: 2em; border-radius: 50%; background: var(--sun); box-shadow: 0 0 0 3px var(--sky); font: max(14px, calc(var(--u) * 15))/2 var(--name); text-align: center; pointer-events: none; transition: opacity .15s; }
+
+@media (hover: hover) { .tool:not(.no):hover .pic { transform: translateY(-5px); } .tool:hover .fact { opacity: 1; } .trays:hover :focus-visible:not(:hover) .fact { opacity: 0; } }
+.tool:active .pic { transform: scale(.96); transition-duration: .06s; }
+.tool:focus-visible { outline: none; } .tool:focus-visible .pic { outline: 4px solid var(--ink); outline-offset: 3px; } .tool:focus-visible .fact, .over .fact { opacity: 1; }
+.over .pic { transform: scale(1.06); }
+.over .pic, .best .pic { outline: 4px solid var(--ink); outline-offset: 3px; }
+.best .n { font-family: var(--name); }
+.no .pic { opacity: .2; } .no :is(.n, .fact) { color: #636f7c; } .no .new { opacity: 0; }
+
+/* it does its job once: what goes in goes over, what comes out comes up */
+@media (prefers-reduced-motion: no-preference) {
+  .out, .to, .snip { transform-box: fill-box; transform-origin: 50% 50%; }
+  .tool:not(.no):is(:hover, :focus-visible) .out { animation: come .45s cubic-bezier(.2, .9, .3, 1.4) backwards; }
+  .tool:not(.no):is(:hover, :focus-visible) .to { animation: go .35s ease-out backwards; }
+  .tool:not(.no):is(:hover, :focus-visible) .snip { animation: snip .5s ease-in-out; transform-origin: 50% 100%; }
+  [data-state=hold] .duck { animation: hop .45s ease-in-out infinite alternate; }
+}
+@keyframes come { from { transform: scale(.3); opacity: 0; } 30% { transform: scale(.3); opacity: 0; } }
+@keyframes go { from { transform: translateX(-14px); opacity: 0; } }
+@keyframes snip { 25%, 75% { transform: scaleX(.72); } 50% { transform: scaleX(1.12); } }
+@keyframes hop { from { transform: none; } to { transform: translateY(-14%); } }
+
+/* 拍攝: five tools, so larger, and what each is for */
+[data-view=photo] { --cols: 5; --tile: calc(var(--u) * 222); --gap: calc(var(--u) * 26); --fs: max(18px, calc(var(--u) * 23)); --small: max(15px, calc(var(--u) * 16.5)); --label: 0px; }
+[data-view=photo] li[data-first]::before { display: none; }
+[data-view=photo] .fact { position: static; opacity: 1; margin-top: .15em; }
+[data-view=photo] .trays { padding-bottom: calc(var(--u) * 90); }
+
+/* files are here, or over the page: the title asks, the line under it says which files */
+[data-state=ask] h1, [data-state=hold] h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+[data-state=ask] :is(.ask, .words), [data-state=hold] :is(.ask, .words) { display: contents; }
+.what { font-family: var(--name); max-width: min(24em, 80vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.why { color: var(--soft); }
+@media (min-width: 641px) { .what { max-width: clamp(8em, calc(100vw - 420px), 24em); } }   /* (one line with what follows it) */
+[data-state=hold] .put { display: none; }
+[data-state=hold] .why { line-height: calc(max(16px, var(--u) * 17.5) * 2.3); }   /* (as high as the button it stands in for: nothing moves) */
+[data-state=hold] body::after { content: ''; position: fixed; inset: 0; z-index: 5; border: calc(var(--u) * 7) solid var(--ink); border-radius: calc(var(--u) * 20); pointer-events: none; }
 
 .toast { position: fixed; z-index: 8; left: 16px; right: 16px; bottom: max(24px, env(safe-area-inset-bottom)); width: fit-content; margin: 0 auto; padding: 14px 24px; border-radius: 12px; background: var(--ink); color: #fff; font-size: max(17px, calc(var(--u) * 19)); line-height: 1.4; text-align: center; }
 .sweep { position: fixed; inset: 0; overflow: hidden; z-index: 9; pointer-events: none; }
 .sweep i { position: absolute; left: 50%; top: 50%; }
+
+/* a low window: the words have their smallest size already, so the air goes */
+@media (max-height: 600px) { .trays { margin-top: calc(var(--u) * 14); padding-bottom: calc(var(--u) * 16); } .duck { left: calc(50% + var(--u) * 440); width: calc(var(--u) * 44); height: calc(var(--u) * 44); } }
+/* …and the duck goes to the side, off the words; on a very wide window too, where the hill is highest there */
+@media (min-aspect-ratio: 2/1) and (min-width: 1001px), (min-height: 501px) and (max-height: 640px) and (min-aspect-ratio: 5/4) { .duck { left: min(50% + var(--u) * 690, 100% - var(--u) * 64); } }
+/* a tablet on its side, a window that isn't wide: the same grid, a little larger for its width */
+@media (max-aspect-ratio: 8/5) { :root { --u: min(100vw / 1360, var(--high) / 800); } }
+@media (max-width: 1000px) { .n .long { display: none; } }
+/* upright, or narrow: five across, PDF after 照片 (page.html moves it: the same windows there) */
+@media (max-aspect-ratio: 1/1), (max-width: 1000px) and (max-aspect-ratio: 5/4) {
+  :root { --cols: 5; --u: min(100vw / 860, var(--high) / 1020); --tile: calc(var(--u) * 144); --gap: calc(var(--u) * 18); --row: calc(var(--u) * 56); }
+  [data-view=photo] { --cols: 3; --tile: calc(var(--u) * 220); --gap: calc(var(--u) * 30); }
+  .n .long { display: inline; }
+  .trays { padding-bottom: calc(var(--u) * 60); margin-top: calc(var(--u) * 20); } .duck { left: 84%; }
+}
+/* half a laptop's screen: low as well */
+@media (min-width: 641px) and (max-width: 1000px) and (max-aspect-ratio: 5/4) and (max-height: 760px) { :root { --row: max(20px, calc(var(--u) * 30)); } .trays { margin-top: calc(var(--u) * 10); padding-bottom: calc(var(--u) * 32); } .foot { min-height: calc(var(--u) * 48); } .n .long { display: none; } }
+@media (pointer: coarse) and (min-width: 641px) { .view a, .t-down, .choose { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; } html:not([data-state=ask]) .t-down { display: none; } [data-state=hold] .why { line-height: max(44px, calc(max(16px, var(--u) * 17.5) * 2.3)); } }
+/* a phone, or a window as narrow: three across, it may scroll; with a file here only what takes it is left */
+@media (max-width: 640px) {
+  :root { --cols: 3; --u: calc(min(100vw, 520px) / 390); --tile: calc(var(--u) * 110); --gap: calc(var(--u) * 14); --row: 14px; --label: 29px; --fs: max(16px, calc(var(--u) * 16)); --small: 14px; }
+  [data-view=photo] { --cols: 2; --tile: calc(var(--u) * 150); --gap: calc(var(--u) * 26); --row: 24px; --label: 0px; --fs: 18px; --small: 15px; }
+  .page { justify-content: flex-start; }
+  .top { --side: calc((100vw - var(--u) * 358) / 2); height: 64px; } .view a { min-width: 0; padding: 9px 15px; }
+  .lead { min-height: 98px; gap: 10px 14px; padding: 4px 16px 0; } h1, .ask strong { font-size: calc(var(--u) * 38); }
+  .choose { padding: 11px 20px; } .t-down { padding: 11px 8px; }
+  .trays { margin-top: 14px; padding-bottom: 26px; }
+  li[data-first]::before { font-size: 20px; } .n { margin-top: 5px; } .new { font-size: 14px; line-height: 1.75; width: 1.75em; }
+  .n .long { display: inline; } .best .pic, .over .pic { outline-width: 3px; outline-offset: 2px; }
+  .foot { margin-top: auto; flex-direction: column; align-items: center; text-align: center; padding: 34px 20px 14px; } [data-view=all] .fact { display: none; }   /* (no room under a name) */
+  .ground { height: 96px; } .duck { left: 84%; bottom: 62%; width: 46px; height: 46px; }
+  :is([data-state=ask], [data-state=hold]) li:has(> .no) { display: none !important; }
+}
+@media (max-width: 379px) { .n .long { display: none !important; } }
+@media (max-width: 339px) { .sorry { flex: 1 0 100%; } .sorry strong { display: block; margin-right: 0; } }
+/* a phone on its side: six across */
+@media (max-height: 500px) and (min-width: 641px) and (max-width: 1000px) {
+  :root { --cols: 6; --u: calc(100vw / 860); --tile: calc(var(--u) * 116); --gap: calc(var(--u) * 16); --row: 16px; --label: 30px; --fs: 16px; } html:not([data-phone]):not([data-view=photo]) { --cols: 7; --tile: calc(var(--u) * 100); --gap: calc(var(--u) * 14); }
+  [data-view=photo] { --cols: 5; --tile: calc(var(--u) * 140) !important; --label: 0px; } [data-phone][data-view=photo] { --cols: 4; }
+  .page { justify-content: flex-start; } .top { height: 58px; } .view a { padding: 9px 15px; } .lead { min-height: 84px; } h1, .ask strong { font-size: calc(var(--u) * 38); }
+  .trays { margin-top: 6px; padding-bottom: 46px; } .foot { margin-top: auto; padding-top: 14px; justify-content: center; } .ground { height: 64px; } .duck { left: 88%; } [data-view=all] .fact { display: none; }
+}
 /* Windows' high contrast paints every border and no background */
-@media (forced-colors: active) { .view a:not([aria-current]), .kind:not(.open) .label { border-color: Canvas !important; } [data-look=box] .view a[aria-current], .best .n { text-decoration: underline; } .choose { border: 2px solid ButtonText; } }
+@media (forced-colors: active) { .view a[aria-current], .best .n { text-decoration: underline; } .choose { border: 2px solid ButtonText; } .new { border: 1px solid CanvasText; } .tool:focus-visible .pic, .over .pic, .best .pic { outline-color: Highlight; } }

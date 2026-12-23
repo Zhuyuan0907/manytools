@@ -1,8 +1,6 @@
-/* ZhuyuanTools home: the tools, by the kind of file they are for. The page has two looks (the page's first script says which:
-   box, a toolbox, or duck, three things on a table); they differ in home/assets/box.css and duck.css and in one thing here:
-   with the duck a kind of file opens when it's clicked. This file: the two views — 全部 (/) and 拍攝 (/photo), three bands
-   sweep across from the bottom left to the top right as they change — and files. While files are held over the page only the
-   tools that take them are left; dropped on a tool they go straight to it, dropped anywhere else or picked with the button
+/* ZhuyuanTools home: every tool a picture and a name (layout: home.css). This file: the two views — 全部 (/) and 拍攝 (/photo),
+   three bands sweep across from the bottom left to the top right as they change — and files. While files are held over the page
+   the tools that don't take them fade; dropped on a tool they go straight to it, dropped anywhere else or picked with the button
    the page asks what to do with them, and the next tool clicked gets them. They wait until then: Escape, 「先不用」 or a
    click on the view one is in puts them down.
    Every tool's facts come from /shared/tools.js (window.ZT). Files never leave this browser: they're handed to the tool page
@@ -13,13 +11,13 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const root = document.documentElement;
-  const ZT = window.ZT, DUCK = root.dataset.look === 'duck';
+  const ZT = window.ZT;
   const onServer = /^https?:$/.test(location.protocol);
   if (!onServer) for (const a of $$('a[data-local]')) a.href = a.dataset.local;
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const num = (n) => n.toLocaleString('zh-TW');
   const nameOf = (a) => a.getAttribute('aria-label').split(/[，（]/)[0];
-  const links = $$('a.tool'), kinds = $$('.kind'), trays = $('#trays');
+  const links = ZT.TOOLS.map((t) => $('a.tool[data-tool=' + t.id + ']')).filter(Boolean);   // (in their own order, whichever view the page opened with)
   const tool = (id) => ZT.byId[id];
   const groupOf = (kind) => ZT.GROUPS.find((g) => g.kinds.includes(kind));
 
@@ -36,7 +34,7 @@
   // ---------- a phone: no desk tools (html[data-phone], set before the first paint; a turned or resized screen too) ----------
   const PHONE = matchMedia(ZT.PHONE);
   const phone = () => root.hasAttribute('data-phone');
-  PHONE.addEventListener('change', () => { root.toggleAttribute('data-phone', PHONE.matches); });
+  PHONE.addEventListener('change', () => { root.toggleAttribute('data-phone', PHONE.matches); homeOrder(); if (root.dataset.state === 'ask' && asking) ask(asking); });   // (the question again: the tool it advised may be gone)
   document.addEventListener('touchstart', () => {}, { passive: true });   // (Safari shows :active only on a page that listens)
 
   // ---------- the visitor's own zoom ----------
@@ -64,97 +62,26 @@
   // name can be changed too: dropped there they're taken, but they aren't what anyone looks for)
   const suits = (t, kds) => (kds === 'any' ? t.takes.length > 0 : [...kds].some((kd) => t.takes.includes(kd) && groupOf(kd) && groupOf(kd).id === t.group));
   // fill: what the page says about it, written while nothing has moved yet
-  const show = (state, kds, fill) => flow(() => {
+  const show = (state, kds, fill) => {
     const ids = !kds ? [] : kds === 'any' ? ZT.GROUPS.map((g) => g.id) : [...new Set([...kds].map((kd) => (groupOf(kd) || {}).id).filter(Boolean))];
     if (state) root.dataset.state = state; else delete root.dataset.state;
     if (kds) root.dataset.hold = kds !== 'any' && ids.length === 1 ? ids[0] : 'any'; else delete root.dataset.hold;
     for (const a of links) {
       const no = !!kds && !suits(tool(a.dataset.tool), kds);
       a.classList.toggle('no', no); a.classList.remove('over', 'best');
-      // (改檔名 is no film's usual tool, but it takes one)
+      // (照片改名 is no film's usual tool, but it takes one)
       if (no && (kds === 'any' || ![...kds].some((kd) => tool(a.dataset.tool).takes.includes(kd)))) a.setAttribute('aria-description', '不收這個檔案'); else a.removeAttribute('aria-description');
     }
     says.textContent = sorry.textContent = ''; tell('');
     if (fill) fill();
-    settle();
-  });
+  };
   // what the page says about the files: a question or an order, below it which files, and a hint
-  const speak = (words, which, why, k, any) => {   // any: a name with any characters in it, more than the page's own font has
+  const speak = (words, which, why, any) => {   // any: a name with any characters in it, more than the page's own font has
     const box = el('div', 'words', el('strong', '', words));
     if (which) box.append(el('span', any ? 'what any' : 'what', which));
     if (why) box.append(el('span', 'why', why));
-    says.replaceChildren(...(k ? [picture(k)] : []), box);
+    says.replaceChildren(box);
   };
-  const picture = (k) => { const s = $(`.k-${k} .obj`).cloneNode(true); s.style.setProperty('--w', getComputedStyle($(`.k-${k}`)).getPropertyValue('--w')); return s; };
-
-  // ---------- the duck's table: one of the three open, or none ----------
-  let opened = (DUCK && history.state && history.state.open) || null;   // the one the visitor opened (Back brings it back)
-  function settle() {
-    if (!DUCK) return;
-    const h = root.dataset.hold, k = h && h !== 'any' ? h : side === 'photo' ? 'photo' : root.dataset.state === 'hold' ? null : opened;
-    if (k) root.dataset.open = k; else delete root.dataset.open;
-    for (const s of kinds) { s.classList.toggle('open', s.dataset.kind === k); const f = $('.face', s); f.setAttribute('aria-expanded', s.dataset.kind === k); f.disabled = side === 'photo' || root.dataset.state === 'ask'; }   // (not seen then, and nothing to open)
-  }
-  // everything goes from where it was to where it belongs; a tool that wasn't there comes out of its thing
-  let gliding = [];
-  function flow(change) {
-    if (!DUCK || moving || calm() || !root.animate) { change(); return; }
-    const parts = () => $$('.label, .obj, .n, .pic', trays).filter((n) => n.getClientRects().length), was = new Map(parts().map((n) => [n, n.getBoundingClientRect()]));
-    gliding.forEach((a) => a.cancel()); gliding = [];
-    peek(); change();
-    const how = { duration: 220, easing: 'cubic-bezier(.2, .85, .25, 1)' };
-    for (const n of parts()) {
-      const b = n.getBoundingClientRect(), a = was.get(n) || (n.matches('.pic') && was.get($('.obj', n.closest('.kind'))));
-      if (!b.width) continue;
-      const s = a ? a.height / b.height : .6, x = a ? a.left - b.left : 0, y = a ? a.top - b.top : b.height * .4;
-      if (Math.abs(x) + Math.abs(y) > 1 || Math.abs(s - 1) > .01) gliding.push(n.animate([{ transform: `translate(${x}px, ${y}px) scale(${s})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], how));
-    }
-  }
-  // what now lies under the finger or the pointer wasn't aimed at: it takes no click for a moment, or until the pointer moves
-  let from = null, wait = 0;
-  function guard(e) {
-    clearTimeout(wait); from = null; trays.classList.remove('settling');
-    if (!e.detail) return;
-    from = [e.clientX, e.clientY]; trays.classList.add('settling'); wait = setTimeout(() => trays.classList.remove('settling'), 450);
-  }
-  // at rest, a tool's name shows on the big thing what the tool does
-  let peeked = null;
-  function peek(a) {
-    if (peeked) { const u = $('use', peeked); u.setAttribute('href', `#o-${peeked.closest('.kind').dataset.kind}`); for (const n of ['x', 'y', 'width', 'height']) u.removeAttribute(n); peeked = null; }
-    if (!a || root.dataset.open) return;
-    peeked = $('.obj', a.closest('.kind'));
-    const u = $('use', peeked), W = peeked.clientWidth, H = peeked.clientHeight, S = H * (W < H * .7 ? .82 : .96);   // (on the same ground line, as large as there is room)
-    u.setAttribute('href', `#t-${a.dataset.pic}`); u.setAttribute('width', S); u.setAttribute('height', S); u.setAttribute('y', H - S);
-    const over = peeked.getBoundingClientRect().left + S - (innerWidth - 40);
-    if (over > 0) u.setAttribute('x', -over);
-  }
-  if (DUCK) {
-    for (const s of kinds) {   // (a button only where it does something)
-      const f = $('.face', s), b = el('button', 'face'); b.type = 'button'; b.setAttribute('aria-controls', `l-${s.dataset.kind}`); b.append(...f.childNodes); f.replaceWith(b);
-    }
-    trays.addEventListener('pointermove', (e) => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 8) { from = null; trays.classList.remove('settling'); } });
-    trays.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') peek(e.target.closest('a.tool')); });
-    trays.addEventListener('pointerleave', () => peek());
-    document.addEventListener('click', (e) => {
-      const f = e.target.closest('.face'), k = f && f.closest('.kind').dataset.kind;
-      if (root.dataset.state === 'ask' || side === 'photo' || moving || going || trays.classList.contains('settling')) return;
-      if (f && k !== opened) {
-        if (root.dataset.state === 'sorry') rest();   // (never while a dropped folder is read: its files would be gone)
-        if (onServer) history[history.state && history.state.open ? 'replaceState' : 'pushState']({ side, open: k }, '');
-        opened = k; flow(settle); guard(e);
-        if (phone()) scrollTo({ top: 0, behavior: slide() });
-        if (!e.detail) { const a = $$('a.tool', f.closest('.kind')).find((x) => x.offsetParent); if (a) a.focus(); }   // (Enter: on to its first tool)
-      } else if (opened && (f || !e.target.closest('a, button, input'))) { shut(); guard(e); }   // (input: the file picker's own click)
-    });
-    // Enter held down opens a kind and goes on to its first tool: the same key must not open that too
-    trays.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter' && e.target.closest('a.tool')) e.preventDefault(); });
-  }
-  function shut() {
-    const at = document.activeElement, f = opened && $(`.k-${opened} .face`), inside = f && f.closest('.kind').contains(at);
-    opened = null; flow(settle);
-    if (inside && byKey) f.focus({ preventScroll: true });
-    if (onServer && history.state && history.state.open) history.back();   // (its entry in the history goes too)
-  }
   const toShell = () => $('#choose').focus({ focusVisible: byKey, preventScroll: true });
   function rest() {   // nothing in hand any more; who was on the question or on the marked tool goes on at the button
     const waited = !!asking, at = document.activeElement, there = at && at.closest && at.closest('.t-down, a.tool');
@@ -181,9 +108,7 @@
   function mark(to) {
     document.title = SIDES[to].title;
     for (const a of $$('.view a')) if (a.dataset.to === to) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-    // 拍攝 has its own order, the one the work goes in: for the Tab key and a screen reader too
-    const ul = $('.k-photo .tools'), li = new Map($$('li', ul).map((x) => [$('a', x).dataset.tool, x]));
-    ul.append(...(to === 'photo' ? ['pick', 'rename', 'exif', 'image', 'format', 'crop', 'avatar'] : ZT.TOOLS.filter((t) => t.group === 'photo').map((t) => t.id)).map((id) => li.get(id)).filter(Boolean));
+    homeOrder();   // (拍攝 has its own: the page's last script)
   }
   mark(side);
 
@@ -193,8 +118,6 @@
     if (moving) { next = { to, how }; return moving; }
     if (to === side) {
       if (onServer && how === 'push' && here() !== to) history.pushState({ side: to }, '', SIDES[to].path);   // (Back came in between)
-      const k = (DUCK && history.state && history.state.open) || null;
-      if (how === 'pop' && k !== opened) { opened = k; flow(settle); }
       return Promise.resolve();
     }
     moving = go(to, how).then(() => { moving = null; const n = next; next = null; if (n) return turn(n.how === 'pop' ? here() : n.to, n.how); });
@@ -204,7 +127,7 @@
     if (onServer && how === 'push') history.pushState({ side: to }, '', SIDES[to].path);
     const swap = () => {
       side = to; held = null;
-      root.dataset.view = to; mark(to); opened = (DUCK && history.state && history.state.open) || null;
+      root.dataset.view = to; mark(to);
       if (scrollY) scrollTo(0, 0);   // the other view opens at its top (hidden under the band)
       const set = asking || aside;   // files that wait go along; a film waits until 全部 is back
       aside = null;
@@ -222,7 +145,7 @@
   // one in the page's own colour that covers everything — it stops there until the new view has been drawn (two frames),
   // and only then moves on and uncovers it. Each band is a long strip turned 45°, moved by its transform only.
   const sweepBox = $('#sweep');
-  const SWEEP = DUCK ? { photo: ['#58b4ea', '#ffffff', '#ffd84a'], all: ['#e33d28', '#ffffff', '#ffd84a'] } : { photo: ['#6cc3f2', '#ffc928', '#ffffff'], all: ['#dd3826', '#ffc928', '#ffffff'] };
+  const SWEEP = { photo: ['#6cc3f2', '#ffd23c', '#eaf3fb'], all: ['#e23b2e', '#ffd23c', '#eaf3fb'] };
   const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
   async function sweep(to, atCovered) {
     const W = innerWidth, H = innerHeight;
@@ -344,7 +267,6 @@
     }
     if (my !== reading) { if (!going) ManyHandoff.send('', []).catch(() => {}); return; }   // (Escape, or other files, while it was stored)
     if (going === me) going = null;   // (stored: a second click may open the tool now)
-    went(true);
     location.href = link ? link.href : onServer ? t.path : t.local;
   }
 
@@ -364,8 +286,7 @@
   }
 
   // ---------- the files are here: what to do with them? ----------
-  // Asked in the title's place (box) or beside the tools (duck), with what is usually done with such files; that tool gets
-  // the focus, so Enter takes it.
+  // Asked in the title's place, with what is usually done with such files; that tool gets the focus, so Enter takes it.
   let byKey = false;
   addEventListener('keydown', () => { byKey = true; }, true);
   addEventListener('pointerdown', () => { byKey = false; }, true);
@@ -373,18 +294,18 @@
   function advice(set) {
     const photos = set.count('image', 'raw'), raw = set.count('raw'), films = set.count('video'), names = set.files.map((f) => f.file.name);
     const ext = (re) => { const n = names.find((x) => re.test(x)); return n ? extOf(n).toUpperCase() : ''; };
-    if (photos && films) return ['', `${num(films)} 支影片可以一起改檔名`];
+    if (photos && films) return ['', `${num(films)} 支影片可以一起改名`];
     if (films) {
       const cam = ext(/\.(mts|m2ts)$/i), odd = ext(/\.(mkv|webm)$/i);
       return cam ? ['video', `${cam} 通常要壓縮`, true] : odd ? ['convert', `${odd} 通常要轉成 MP4`, true] : [];
     }
     if (!photos) return [];
-    if (set.count('zip')) return phone() ? ['', 'ZIP 要用電腦開'] : ['pick', 'ZIP 只有「挑照片」能開', true];
-    if (raw === photos) return ['exif', 'RAW 能看參數、改檔名'];
+    if (set.count('zip')) return phone() ? ['', 'ZIP 要用電腦開'] : ['pick', 'ZIP 只有「照片挑選」能開', true];
+    if (raw === photos) return ['exif', 'RAW 能看參數、改名'];
     if (names.filter((n) => /\.(heic|heif|hif)$/i.test(n)).length === photos) return ['format', 'HEIC 通常要轉成 JPG', true];
     if (names.filter((n) => /\.(webp|avif)$/i.test(n)).length === photos) return ['format', `${ext(/\.avif$/i) || 'WebP'} 通常要轉成 JPG`, true];
     if (photos >= 100 && !phone()) return ['pick', '這麼多張，可以先挑過', true];
-    if (raw) return ['', 'RAW 只能看參數、改檔名'];
+    if (raw) return ['', 'RAW 只能看參數、改名'];
     return [];
   }
   // the file's name, or how many of what
@@ -397,7 +318,7 @@
     const mixed = set.count('image', 'raw') && set.count('video', 'audio', 'pdf');
     const kds = new Set([...set.kinds].filter((kd) => kd !== 'other' && (!mixed || groupOf(kd).id === 'photo'))), [best, why, sure] = advice(set), n = what(set);
     asking = set;
-    show('ask', kds, () => { speak('要做什麼？', n, why, groupOf([...kds][0]).id, set.files.length === 1 && /[^ -~]/.test(n)); tell(`${n}，要做什麼？${why || ''}`); });
+    show('ask', kds, () => { speak('要做什麼？', n, why, set.files.length === 1 && /[^ -~]/.test(n)); tell(`${n}，要做什麼？${why || ''}`); });
     const fit = links.filter((a) => !a.classList.contains('no') && a.offsetParent), first = fit.find((a) => a.dataset.tool === best) || fit[0];
     if (first && sure) first.classList.add('best');
     if (first) first.focus({ focusVisible: byKey, preventScroll: true });
@@ -435,9 +356,8 @@
   const isFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   function hold(dt) {
     held = heldKinds(dt);
-    const any = links.some((a) => (a.offsetParent || DUCK) && suits(tool(a.dataset.tool), held) && !(side === 'photo' && !tool(a.dataset.tool).photo));
-    const one = held !== 'any' && [...new Set([...held].map((kd) => (groupOf(kd) || {}).id))];
-    show('hold', held, () => speak('放開就好', any ? '放到工具上，直接就去' : '到「全部」選', '', one && one.length === 1 ? one[0] : ''));
+    const any = links.some((a) => a.offsetParent && suits(tool(a.dataset.tool), held) && !(side === 'photo' && !tool(a.dataset.tool).photo));
+    show('hold', held, () => speak('放開就好', '', any ? '放到工具上，直接就去' : '到「全部」選'));
   }
   const letGo = () => { on = held = null; };
   // The next element is entered before the last one is left, so the files are gone when the one entered last is left. (What
@@ -457,7 +377,7 @@
     const link = under(e) || (e.target.closest && e.target.closest('a.tool')), my = fresh();
     letGo(); byKey = false;
     const grabbed = grab(e.dataTransfer), job = busy = { link };
-    // a folder on 挑照片 or 改檔名: those read it themselves, so nothing is read here
+    // a folder on 照片挑選 or 照片改名: those read it themselves, so nothing is read here
     if (link && ['pick', 'rename'].includes(link.dataset.tool) && grabbed.some((g) => g.entry && g.entry.isDirectory) && grabbed.every((g) => g.handle)) {
       const got = await Promise.all(grabbed.map((g) => g.handle));
       if (got.every(Boolean)) { hand(link.dataset.tool, { files: [], bytes: 0, folders: true, tops: got.map((h) => (h.kind === 'directory' ? { name: h.name, dir: h, folder: true } : { name: h.name, handle: h })) }, link); return; }
@@ -471,7 +391,7 @@
   });
   addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (root.dataset.state || busy || going) { letGo(); rest(); } else if (opened && side === 'all') shut();
+    if (root.dataset.state || busy || going) { letGo(); rest(); }
   });
 
   // ---------- the button: the file picker ----------
@@ -511,31 +431,6 @@
   }
   $('#choose').addEventListener('click', choose);
   pick.addEventListener('change', () => { const fs = [...pick.files]; pick.value = ''; if (fs.length) { fresh(); route(fromPicker(fs), null); } });
-
-  settle();
-  if (root.dataset.extra) history.back();   // (F5 while one was open: its entry in the history goes, see the page's first script)
-  // F5 changes the look this page shows, whatever another tab has made of it meanwhile
-  addEventListener('pagehide', () => { try { localStorage.setItem('zt-look', root.dataset.look); } catch {} });
-  if (DUCK && history.state && history.state.open && phone()) scrollTo(0, 0);
-
-  // ---------- which look gets people further ----------
-  // Counted on this site's own server, as numbers only (server/server.js: /api/look): how often each look was opened and how
-  // often a tool was opened from it, soon (10 s) or later, with a file or without. how: a first visit (the look came by
-  // chance), F5 (the visitor changed it), or a later one. Told when somebody moves: a program that only loads the page doesn't.
-  const how = root.dataset.how, told = {};
-  function count(which, more) {
-    if (told[which] || !onServer || !['first', 'flip', 'back'].includes(how)) return;
-    told[which] = true;
-    try { navigator.sendBeacon('/api/look', JSON.stringify({ look: root.dataset.look, how, what: which, ...more })); } catch {}
-  }
-  // (a browser sends a pointermove of its own when a page appears under the pointer: it takes two, at two places)
-  let was = '';
-  for (const type of ['pointermove', 'pointerdown', 'keydown', 'touchstart', 'dragenter']) addEventListener(type, (e) => {
-    const at = `${e.clientX},${e.clientY}`, first = !was; was = was || at;
-    if (type !== 'pointermove' || (!first && at !== was)) count('open');
-  }, { passive: true, capture: true });
-  function went(file) { count('open'); count('go', { quick: performance.now() < 10000, file }); }
-  document.addEventListener('click', (e) => { if (e.isTrusted && e.target.closest('a.tool') && !e.defaultPrevented) went(false); });
 
   // Back brings this page back with nothing in hand
   addEventListener('pageshow', (e) => {

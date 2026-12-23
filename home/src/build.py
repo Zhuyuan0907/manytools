@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""The home page: the table below + page.html + the drawings -> ../index.html, ../assets/logo.svg (the favicon), and two small
-fonts with only the characters the page uses -> /fonts/home/.
+"""The home page: the table below + page.html + the pictures (tiles.py) -> ../index.html, ../assets/logo.svg (the favicon),
+and two small fonts with only the characters the page uses -> /fonts/home/.
     python3 home/src/build.py           after changing a word or adding a tool (needs the fonts, see below)
     python3 home/src/build.py quick     the page alone (it stops when a character is new; needs fonttools too)
-One page, two looks; which one a visitor sees is settled in page.html's first script:
-    box   a toolbox, every tool a real one           drawings: box.mjs    layout: ../assets/box.css
-    duck  three things on a table, the tools inside  drawings: duck.py    layout: ../assets/duck.css
-What both share: ../assets/home.css, ../assets/home.js. Which files a tool takes, its address, 拍攝, 「新」: /shared/tools.js.
-A new tool: its line in the table here, and a drawing under its id in box.mjs and in duck.py.
+Layout: ../assets/home.css, behaviour: ../assets/home.js. Which files a tool takes, its address, 拍攝, 「新」: /shared/tools.js.
+A new tool: its line in the table here, and a picture and a colour under its id in tiles.py.
 The fonts themselves (39 MB) are not in the repository. ZT_FONTS (default: server/data/home-fonts) needs, under the SIL Open
 Font License 1.1 (its text in /fonts/home/licences):
     ChironGoRoundTC-900H.otf, ChironGoRoundTC-600SB.otf     github.com/chiron-fonts/chiron-go-round-tc
@@ -15,57 +12,52 @@ and Python's fonttools and brotli (or a copy of them in ZT_FONTS/pylib)."""
 import glob, hashlib, json, os, re, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); HOME = os.path.dirname(HERE); ROOT = os.path.dirname(HOME)
 FONTS = os.path.join(os.environ.get('ZT_FONTS', ROOT + '/server/data/home-fonts'), ''); PYLIB = FONTS + 'pylib'
-import duck
+import tiles
 
-# A kind of file: id (as in tools.js), its word, then its tools:
-#   id in tools.js, name on the page, full name (read out), one fact. A name may stand twice for two things one tool does; then
-#   the fifth field says which: it goes into the address (/pdf#split) and is the drawing's id.
+# A kind of file: id (as in tools.js), its word, then its tools:  id in tools.js, name, the name read out, one fact.
 # In a name or a fact: long = not where it's narrow, h-key / h-touch = with a mouse / a finger.
+# 影片 and PDF fill the first row of seven, 照片 the second (拍攝: one row of five). With more, a computer's page would scroll:
+# then --cols and the 1440 × 789 in --u (home.css) need new numbers.
 KINDS = [
     ('video', '影片', [
-        ('video', '壓縮', '影片壓縮', '傳不出去就壓小'),
-        ('convert', '轉檔', '影片轉檔', '轉成 MP4、MP3、GIF'),
-        ('cut', '剪輯', '影片剪輯', '剪幾段，接起來'),
-        ('download', '下載', '影音下載', '貼 YouTube、Spotify 連結'),
-        ('maimai', 'maimai', 'maimai 剪輯', '整段錄影，一首一支')]),
-    ('photo', '照片', [
-        ('image', '壓縮', '照片壓縮', '壓到你要的大小'),
-        ('format', '轉檔', '照片轉檔', 'HEIC 轉成 JPG'),
-        ('crop', '裁頭貼', '裁頭貼', '裁成圓形或方形'),
-        ('avatar', '<i class="long">查 </i>Gravatar', '查 Gravatar 頭貼', '用 Email 找頭貼'),
-        ('pick', '挑照片', '挑照片', '幾千張，用<i class="h-key">鍵盤</i><i class="h-touch">手指</i>挑'),
-        ('rename', '改檔名', '照片改檔名', '整批一次改好'),
-        ('exif', '看參數', '看參數', '光圈、快門、ISO')]),
+        ('video', '影片壓縮', '影片壓縮', '傳不出去就壓小'),
+        ('convert', '影片轉檔', '影片轉檔', '轉成 MP4、MP3、GIF'),
+        ('cut', '影片剪輯', '影片剪輯', '剪幾段，接起來'),
+        ('download', '影音下載', '影音下載', '貼 YouTube、Spotify 連結'),
+        ('maimai', 'maimai 剪輯', 'maimai 剪輯', '整段錄影，一首一支')]),
     ('pdf', 'PDF', [
-        ('pdf', '壓縮', 'PDF 壓縮', '也能拿掉密碼'),
-        ('pdf', '拆分<i class="long">・</i>合併', 'PDF 拆分、合併', '拆開，或接起來', 'split'),
-        ('watermark', '浮水印', 'PDF 浮水印', '寫上用途')]),
+        ('pdf', '<i class="long">PDF </i>壓縮・拆分', 'PDF 壓縮・拆分', '也能合併、拿掉密碼'),
+        ('watermark', 'PDF 浮水印', 'PDF 浮水印', '寫上用途')]),
+    ('photo', '照片', [
+        ('image', '照片壓縮', '照片壓縮', '壓到你要的大小'),
+        ('format', '照片轉檔', '照片轉檔', 'HEIC 轉成 JPG'),
+        ('pick', '照片挑選', '照片挑選', '幾千張，用<i class="h-key">鍵盤</i><i class="h-touch">手指</i>挑'),
+        ('rename', '照片改名', '照片改名', '整批一次改好'),
+        ('exif', '照片參數', '照片參數', '光圈、快門、ISO'),
+        ('crop', '頭貼裁切', '頭貼裁切', '裁成圓形或方形'),
+        ('avatar', 'Gravatar<i class="long"> 頭貼</i>', 'Gravatar 頭貼', '用 Email 找頭貼')]),
 ]
 # characters a next tool may need
 SPARE = '輪子包圖直接拖進來先不用支新換一個檔案放開到哪字上就做件事要什麼收這種還不會處理次好沒有找張部份聲音合併旋錄字幕去背'
 
 ZT = json.loads(subprocess.run(['node', '-p', 'JSON.stringify(require(process.argv[1]).byId)', ROOT + '/shared/tools.js'], capture_output=True, check=True, text=True).stdout)
-BOX = json.loads(subprocess.run(['node', HERE + '/box.mjs'], capture_output=True, check=True, text=True).stdout)
 short = lambda d: re.sub(r'(\.\d*?[1-9])0+(?=\D)|\.0+(?=\D)', r'\1', d)   # (12.500 -> 12.5)
 
-symbols = ''.join(f'<symbol id="o-{k}" viewBox="0 0 {duck.VB[k]} 200">{short(d)}</symbol>\n' for k, d in duck.BIG.items())
-def tool(i, n, full, fact, do=''):
-    global symbols
-    t = ZT[i]; k = do or i; at = f'#{do}' if do else ''; cls = ' '.join(c for c, on in (('ph', t.get('photo')), ('desk', t.get('desk'))) if on)
-    said = re.sub('<[^>]+>', '', re.sub(r'<i class="h-touch">.*?</i>', '', fact)); art, place = BOX[k]
-    symbols += f'<symbol id="t-{k}" viewBox="0 0 200 200">{short(duck.TOOL[k])}</symbol>\n'
-    return (f'        <li{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}><a class="tool" href="{t["path"]}{at}" data-local="{t["local"]}{at}" data-tool="{i}" data-pic="{k}" aria-label="{full}，{said}">'
-            + f'<span class="pic" aria-hidden="true"><svg class="place" viewBox="-8 4 116 222">{short(place)}</svg><svg class="art" viewBox="-8 4 116 222">{short(art)}</svg><svg class="pd" viewBox="0 0 200 200"><use href="#t-{k}"/></svg></span>'
-            + f'<b class="n">{n}</b><span class="fact">{fact}</span></a></li>\n')
+def tool(first, i, name, full, fact):
+    t = ZT[i]; cls = ' '.join(c for c, on in (('ph', t.get('photo')), ('desk', t.get('desk'))) if on)
+    said = re.sub('<[^>]+>', '', re.sub(r'<i class="h-touch">.*?</i>', '', fact))
+    return (f'        <li{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}{f" data-first={chr(34)}{first}{chr(34)}" if first else ""}><a class="tool" href="{t["path"]}" data-local="{t["local"]}" data-tool="{i}" aria-label="{full}，{said}">'
+            + f'<svg class="pic" viewBox="0 0 176 132" aria-hidden="true">{short(tiles.TILE[i])}</svg><b class="n">{name}</b><span class="fact">{fact}</span></a></li>\n')
 kinds = ''
-for gid, noun, tools in KINDS:
-    kinds += (f'      <section class="kind k-{gid}" data-kind="{gid}" style="--n:{len(tools)};--w:{duck.VB[gid]}" aria-labelledby="k-{gid}">\n'
-              f'        <h2 id="k-{gid}"><span class="face"><svg class="obj" aria-hidden="true"><use href="#o-{gid}"/></svg><span class="label">{noun}</span></span></h2>\n'
-              f'        <ul class="tools" id="l-{gid}">\n' + ''.join(tool(*t) for t in tools) + '        </ul>\n      </section>\n')
+for gid, noun, ts in KINDS:
+    kinds += (f'      <section class="kind k-{gid}" data-kind="{gid}" aria-labelledby="k-{gid}">\n        <h2 class="vh" id="k-{gid}">{noun}</h2>\n        <ul class="tools">\n'
+              + ''.join(tool('' if n else noun, *t) for n, t in enumerate(ts)) + '        </ul>\n      </section>\n')
+for what, n, most in (('全部', sum(len(ts) for *_, ts in KINDS), 14), ('拍攝', sum(bool(ZT[t[0]].get('photo')) for *_, ts in KINDS for t in ts), 5)):
+    if n > most: print(f'{what} has {n} tools and room for {most}: see the comment above KINDS')
 LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M20 22V15a5 5 0 0 1 5-5h14a5 5 0 0 1 5 5v7" fill="none" stroke="#1d2a44" stroke-width="6"/>'
         '<path d="M8 20H56A5 5 0 0 1 61 25V52A5 5 0 0 1 56 57H8A5 5 0 0 1 3 52V25A5 5 0 0 1 8 20Z" fill="#ffc928"/><path d="M3 34H61V40H3Z" fill="#e8a900"/><path d="M26 30H38V44H26Z" fill="#dd3826"/></svg>\n')
 open(HOME + '/assets/logo.svg', 'w').write(LOGO)
-page = open(HERE + '/page.html').read().replace('{{SYMBOLS}}\n', symbols).replace('{{KINDS}}', kinds)
+page = open(HERE + '/page.html').read().replace('{{DEFS}}', short(tiles.DEFS)).replace('{{KINDS}}', kinds)
 
 # ---- the characters each face sets ----
 flat = lambda s: re.sub('<[^>]+>', '', s)
